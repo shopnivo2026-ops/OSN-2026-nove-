@@ -1,0 +1,6 @@
+{
+  "name": "منظمة الكشاف الوطني - مندوبية جمعة سحيم",
+  "description": "بوابة التسجيل والانخراط وتتبع الطلبات وأنشطة ومخيمات منظمة الكشاف الوطني بمندوبية جمعة سحيم",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

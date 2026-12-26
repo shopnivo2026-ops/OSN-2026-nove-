@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#073B70" />
+    <title>منظمة الكشاف الوطني — مندوبية جمعة سحيم</title>
+    <meta name="description" content="بوابة التسجيل والانخراط وتتبع الطلبات وأنشطة ومخيمات منظمة الكشاف الوطني بمندوبية جمعة سحيم" />
+    <meta property="og:title" content="منظمة الكشاف الوطني — مندوبية جمعة سحيم" />
+    <meta property="og:description" content="بوابة التسجيل والانخراط وتتبع الطلبات وأنشطة ومخيمات منظمة الكشاف الوطني بمندوبية جمعة سحيم" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" as="image" href="/assets/aistudio/emblem_osn_opt.webp" type="image/webp" fetchpriority="high" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Tajawal:wght@400;500;700&display=swap"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Tajawal:wght@400;500;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Tajawal:wght@400;500;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <style>
+      .scout-boot-shell {
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #F3F6FA;
+        font-family: Cairo, Tajawal, system-ui, sans-serif;
+        text-align: center;
+      }
+      .scout-boot-card {
+        max-width: 420px;
+        width: 100%;
+        background: #FFFFFF;
+        border: 1px solid #D7E0EC;
+        border-top: 4px solid #F47721;
+        border-radius: 12px;
+        padding: 28px 24px;
+        box-shadow: 0 4px 16px rgba(7, 59, 112, 0.08);
+      }
+      .scout-boot-logo {
+        width: 68px;
+        height: 68px;
+        border-radius: 9999px;
+        object-fit: cover;
+        margin: 0 auto 14px;
+        border: 2px solid #F47721;
+      }
+      .scout-boot-title {
+        font-weight: 800;
+        font-size: 18px;
+        color: #073B70;
+        margin-bottom: 6px;
+      }
+      .scout-boot-status {
+        font-size: 14px;
+        color: #52657A;
+      }
+      .scout-boot-reload {
+        margin-top: 14px;
+        background: #F47721;
+        color: #FFFFFF;
+        border: 0;
+        border-radius: 8px;
+        padding: 9px 18px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body class="bg-[#F3F6FA] text-[#073B70] antialiased">
+    <div id="root">
+      <div class="scout-boot-shell">
+        <div class="scout-boot-card">
+          <img src="/assets/aistudio/emblem_osn_opt.webp" width="68" height="68" fetchpriority="high" decoding="async" alt="منظمة الكشاف الوطني" class="scout-boot-logo" />
+          <div class="scout-boot-title">منظمة الكشاف الوطني — مندوبية جمعة سحيم</div>
+          <div id="scout-boot-status" class="scout-boot-status">جاري تحميل بوابة المنصة الإلكترونية...</div>
+        </div>
+      </div>
+    </div>
+    <script>
+      setTimeout(function () {
+        if (!window.__SCOUT_APP_MOUNTED) {
+          var statusEl = document.getElementById('scout-boot-status');
+          if (statusEl) {
+            statusEl.textContent = 'تعذر إكمال تحميل الصفحة تلقائياً. ';
+            statusEl.appendChild(document.createElement('br'));
+            var reloadBtn = document.createElement('button');
+            reloadBtn.type = 'button';
+            reloadBtn.className = 'scout-boot-reload';
+            reloadBtn.textContent = 'إعادة تحميل المنصة';
+            reloadBtn.addEventListener('click', function () {
+              window.location.reload();
+            });
+            statusEl.appendChild(reloadBtn);
+          }
+        }
+      }, 7000);
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

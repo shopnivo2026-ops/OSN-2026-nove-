@@ -1,0 +1,293 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared hardened helpers ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTrackingCode(code) {
+      return code is string && code.size() >= 16 && code.size() <= 32 && code.matches('^OSN-JS-[0-9]{4}-[A-Z0-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'elhossineldrissi50@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidStage(stage) {
+      return stage in ['baraem', 'ashbal', 'kashaf', 'motaqadem', 'jawwala', 'qada'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['pending', 'approved', 'rejected'];
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidStats(data) {
+      return data.keys().hasAll(['membersCount', 'activitiesCount', 'campsCount', 'troopsCount', 'seasonYear', 'updatedAt'])
+        && data.keys().hasOnly(['membersCount', 'activitiesCount', 'campsCount', 'troopsCount', 'seasonYear', 'updatedAt'])
+        && data.membersCount is int && data.membersCount >= 0 && data.membersCount <= 1000000
+        && data.activitiesCount is int && data.activitiesCount >= 0 && data.activitiesCount <= 100000
+        && data.campsCount is int && data.campsCount >= 0 && data.campsCount <= 100000
+        && data.troopsCount is int && data.troopsCount >= 0 && data.troopsCount <= 10000
+        && data.seasonYear is string && data.seasonYear.size() >= 4 && data.seasonYear.size() <= 10 && data.seasonYear.matches('^[0-9]{4}(-[0-9]{4})?$')
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRegistration(data) {
+      return data.keys().hasAll([
+          'trackingCode', 'fullName', 'birthDate', 'troop', 'stage',
+          'phone', 'email', 'city', 'educationLevel', 'status',
+          'hasPhoto', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'trackingCode', 'fullName', 'birthDate', 'troop', 'stage',
+          'phone', 'whatsapp', 'email', 'city', 'address',
+          'educationLevel', 'schoolName', 'guardianName', 'guardianPhone',
+          'hasPhoto', 'photoDataUrl', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidTrackingCode(data.trackingCode)
+        && data.fullName is string && data.fullName.size() >= 3 && data.fullName.size() <= 100
+        && data.birthDate is string && data.birthDate.size() == 10 && data.birthDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.troop is string && data.troop.size() >= 2 && data.troop.size() <= 80
+        && isValidStage(data.stage)
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 24
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 24))
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 80
+        && (!('address' in data) || (data.address is string && data.address.size() <= 200))
+        && data.educationLevel is string && data.educationLevel.size() >= 2 && data.educationLevel.size() <= 80
+        && (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 120))
+        && (!('guardianName' in data) || (data.guardianName is string && data.guardianName.size() <= 100))
+        && (!('guardianPhone' in data) || (data.guardianPhone is string && data.guardianPhone.size() <= 24))
+        && data.hasPhoto is bool
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 24000 && data.photoDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')))
+        && isValidStatus(data.status)
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackingStatus(data) {
+      return data.keys().hasAll([
+          'trackingCode', 'displayName', 'troop', 'stage', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'trackingCode', 'displayName', 'troop', 'stage', 'status', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidTrackingCode(data.trackingCode)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
+        && data.troop is string && data.troop.size() >= 2 && data.troop.size() <= 80
+        && isValidStage(data.stage)
+        && isValidStatus(data.status)
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isSafeImageSource(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 240000
+        && (
+          val.matches('^https://.*') ||
+          val.matches('^/src/assets/.*') ||
+          val.matches('^/assets/.*') ||
+          val.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
+    function isValidMedia(data) {
+      return data.keys().hasAll(['imageUrl', 'updatedAt'])
+        && data.keys().hasOnly(['imageUrl', 'updatedAt'])
+        && isSafeImageSource(data.imageUrl)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll([
+          'titleAr', 'titleFr', 'descriptionAr', 'descriptionFr', 'category',
+          'date', 'locationAr', 'locationFr', 'participantsCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'titleAr', 'titleFr', 'descriptionAr', 'descriptionFr', 'category',
+          'date', 'locationAr', 'locationFr', 'imageUrl', 'participantsCount', 'createdAt', 'updatedAt'
+        ])
+        && data.titleAr is string && data.titleAr.size() >= 3 && data.titleAr.size() <= 120
+        && data.titleFr is string && data.titleFr.size() >= 3 && data.titleFr.size() <= 120
+        && data.descriptionAr is string && data.descriptionAr.size() <= 600
+        && data.descriptionFr is string && data.descriptionFr.size() <= 600
+        && data.category in ['camp', 'community', 'training', 'cultural']
+        && data.date is string && data.date.size() >= 4 && data.date.size() <= 32
+        && data.locationAr is string && data.locationAr.size() >= 2 && data.locationAr.size() <= 100
+        && data.locationFr is string && data.locationFr.size() >= 2 && data.locationFr.size() <= 100
+        && (!('imageUrl' in data) || isSafeImageSource(data.imageUrl))
+        && data.participantsCount is int && data.participantsCount >= 0 && data.participantsCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['name', 'email', 'subject', 'message', 'createdAt'])
+        && data.keys().hasOnly(['name', 'email', 'phone', 'subject', 'message', 'createdAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 24))
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1000
+        && data.createdAt == request.time;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'phone', 'whatsapp', 'email', 'facebookUrl', 'instagramUrl', 'addressAr', 'addressFr', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'phone', 'whatsapp', 'email', 'facebookUrl', 'instagramUrl', 'addressAr', 'addressFr', 'updatedAt'
+        ])
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 28
+        && data.whatsapp is string && data.whatsapp.size() >= 6 && data.whatsapp.size() <= 28
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
+        && data.facebookUrl is string && data.facebookUrl.size() <= 240
+        && data.instagramUrl is string && data.instagramUrl.size() <= 240
+        && data.addressAr is string && data.addressAr.size() >= 3 && data.addressAr.size() <= 200
+        && data.addressFr is string && data.addressFr.size() >= 3 && data.addressFr.size() <= 200
+        && data.updatedAt == request.time;
+    }
+
+    // ---- Admins Allowlist ----
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // ---- Public Hero Stats ----
+    match /delegation_stats/{statId} {
+      allow get: if isValidId(statId);
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(statId) && isValidStats(incoming());
+      allow update: if isValidStats(incoming()) && isAdmin() && isValidId(statId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['membersCount', 'activitiesCount', 'campsCount', 'troopsCount', 'seasonYear', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // ---- Editable Public Delegation Settings ----
+    match /delegation_settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(settingId) && isValidSettings(incoming());
+      allow update: if isValidSettings(incoming()) && isAdmin() && isValidId(settingId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'phone', 'whatsapp', 'email', 'facebookUrl', 'instagramUrl', 'addressAr', 'addressFr', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // ---- Editable Portal Media (Hero / About banners) ----
+    match /delegation_media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(mediaId) && isValidMedia(incoming());
+      allow update: if isValidMedia(incoming()) && isAdmin() && isValidId(mediaId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['imageUrl', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    // ---- Private PII Registrations ----
+    match /registrations/{trackingCode} {
+      allow get: if isAdmin() && isValidTrackingCode(trackingCode);
+      allow list: if isAdmin();
+      allow create: if isValidTrackingCode(trackingCode)
+        && isValidRegistration(incoming())
+        && incoming().trackingCode == trackingCode
+        && incoming().status == 'pending'
+        && !('adminNote' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/tracking_status/$(trackingCode))
+        && getAfter(/databases/$(database)/documents/tracking_status/$(trackingCode)).data.trackingCode == trackingCode
+        && getAfter(/databases/$(database)/documents/tracking_status/$(trackingCode)).data.status == 'pending';
+      allow update: if isValidRegistration(incoming()) && isAdmin() && isValidTrackingCode(trackingCode)
+        && incoming().trackingCode == existing().trackingCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'troop', 'stage', 'updatedAt']);
+      allow delete: if isAdmin() && isValidTrackingCode(trackingCode);
+    }
+
+    // ---- Non-PII Public Status Lookup (Single Get Only, NO List) ----
+    match /tracking_status/{trackingCode} {
+      allow get: if isValidTrackingCode(trackingCode);
+      allow list: if false;
+      allow create: if isValidTrackingCode(trackingCode)
+        && isValidTrackingStatus(incoming())
+        && incoming().trackingCode == trackingCode
+        && incoming().status == 'pending'
+        && !('adminNote' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/registrations/$(trackingCode))
+        && getAfter(/databases/$(database)/documents/registrations/$(trackingCode)).data.trackingCode == trackingCode
+        && getAfter(/databases/$(database)/documents/registrations/$(trackingCode)).data.troop == incoming().troop
+        && getAfter(/databases/$(database)/documents/registrations/$(trackingCode)).data.stage == incoming().stage;
+      allow update: if isValidTrackingStatus(incoming()) && isAdmin() && isValidTrackingCode(trackingCode)
+        && incoming().trackingCode == existing().trackingCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'troop', 'stage', 'updatedAt']);
+      allow delete: if isAdmin() && isValidTrackingCode(trackingCode);
+    }
+
+    // ---- Public Activities & Camps ----
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(activityId)
+        && isValidActivity(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidActivity(incoming()) && isAdmin() && isValidId(activityId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'titleAr', 'titleFr', 'descriptionAr', 'descriptionFr', 'category',
+          'date', 'locationAr', 'locationFr', 'imageUrl', 'participantsCount', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(activityId);
+    }
+
+    // ---- Contact Messages ----
+    match /contact_messages/{messageId} {
+      allow get: if isAdmin() && isValidId(messageId);
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId) && isValidContactMessage(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+  }
+}
