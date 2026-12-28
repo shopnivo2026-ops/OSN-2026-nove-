@@ -2,11 +2,14 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SITE_IMAGES,
   DEFAULT_STATS,
+  type ActivityCategory,
   type ApplicationStatus,
   type DelegationSettings,
   type DelegationStats,
   type Language,
   type OpinionsSummary,
+  type PortalActivityRecord,
+  type PortalNewsRecord,
   type RegistrationPayload,
   type RegistrationRecord,
   type ScoutOpinionRecord,
@@ -22,14 +25,85 @@ const RECENT_CODES_KEY = 'osn_js_recent_codes';
 // Admin session token lives strictly in JS memory (never persisted to localStorage/sessionStorage)
 let adminSessionToken: string | null = null;
 let adminSessionUser: string | null = null;
+const sessionExpiredListeners = new Set<() => void>();
+
+export type ApiError = Error & {
+  status?: number;
+  code?: string;
+};
+
+function createApiError(message: string, status: number, code?: string): ApiError {
+  const error = new Error(message) as ApiError;
+  error.status = status;
+  if (typeof code === 'string' && code) {
+    error.code = code;
+  }
+  return error;
+}
+
+export function onAdminSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+function clearExpiredAdminSession(): void {
+  adminSessionToken = null;
+  adminSessionUser = null;
+  sessionExpiredListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Ignore subscriber errors during session cleanup
+    }
+  });
+}
+
+export function isUnauthorizedError(err: unknown): boolean {
+  if (typeof err === 'object' && err !== null) {
+    if ('status' in err && Number((err as { status?: unknown }).status) === 401) {
+      return true;
+    }
+    if ('message' in err && typeof (err as { message?: unknown }).message === 'string') {
+      const msg = (err as { message: string }).message;
+      return /unauthorized|invalid or expired session|must be signed in/i.test(msg);
+    }
+  }
+  return false;
+}
 
 export function getAdminSessionUser(): string | null {
   return adminSessionToken ? adminSessionUser : null;
 }
 
+const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
+
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  if (init.signal) {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw createApiError('Request timed out. Please check your connection and try again.', 504, 'TIMEOUT');
+    }
+    throw err;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 export async function fetchAdminSetupStatus(): Promise<{ requiresInitialSetup: boolean }> {
   try {
-    const res = await fetch('/api/admin/setup-status');
+    const res = await fetchWithTimeout('/api/admin/setup-status', { cache: 'no-store' });
     if (!res.ok) {
       return { requiresInitialSetup: false };
     }
@@ -45,7 +119,7 @@ export async function setupInitialAdminPassword(
   password: string,
   confirmPassword: string
 ): Promise<{ username: string; role: string }> {
-  const res = await fetch('/api/admin/setup-password', {
+  const res = await fetchWithTimeout('/api/admin/setup-password', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -56,13 +130,11 @@ export async function setupInitialAdminPassword(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    const error = new Error(err.error || 'Unable to set admin password') as Error & {
-      status?: number;
-      code?: string;
-    };
-    error.status = res.status;
-    if (typeof err.code === 'string') error.code = err.code;
-    throw error;
+    throw createApiError(
+      err.error || 'Unable to set admin password',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
   }
   const data = await res.json();
   adminSessionToken = String(data.token);
@@ -74,18 +146,14 @@ export async function adminLoginWithCredentials(
   username: string,
   password: string
 ): Promise<{ username: string; role: string }> {
-  const res = await fetch('/api/admin/login', {
+  const res = await fetchWithTimeout('/api/admin/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: username.trim(), password }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    const error = new Error(err.error || 'Invalid username or password') as Error & {
-      status?: number;
-    };
-    error.status = res.status;
-    throw error;
+    throw createApiError(err.error || 'Invalid username or password', res.status);
   }
   const data = await res.json();
   adminSessionToken = String(data.token);
@@ -98,7 +166,7 @@ export async function adminLogoutSession(): Promise<void> {
   adminSessionToken = null;
   adminSessionUser = null;
   if (token) {
-    await fetch('/api/admin/logout', {
+    await fetchWithTimeout('/api/admin/logout', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
     }).catch(() => {});
@@ -115,8 +183,113 @@ export async function adminChangePassword(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to update password');
+    throw createApiError(err.error || 'Failed to update password', res.status);
   }
+}
+
+export interface AdminAccountSummary {
+  username: string;
+  role: string;
+  updatedAtMs: number;
+}
+
+export async function fetchAdminAccounts(): Promise<AdminAccountSummary[]> {
+  const res = await adminFetch('/api/admin/accounts');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load admin accounts', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.accounts) ? (data.accounts as AdminAccountSummary[]) : [];
+}
+
+export async function createAdminAccount(
+  username: string,
+  password: string,
+  confirmPassword: string
+): Promise<AdminAccountSummary> {
+  const res = await adminFetch('/api/admin/accounts', {
+    method: 'POST',
+    body: JSON.stringify({ username: username.trim(), password, confirmPassword }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(
+      err.error || 'Unable to create admin account',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
+  }
+  const data = await res.json();
+  return data.account as AdminAccountSummary;
+}
+
+export async function deleteAdminAccount(username: string): Promise<void> {
+  const res = await adminFetch(`/api/admin/accounts/${encodeURIComponent(username)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(
+      err.error || 'Unable to delete admin account',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
+  }
+}
+
+export type AdminCollectionKey =
+  | 'planned_activities'
+  | 'tech_sheets'
+  | 'authority_notices'
+  | 'camps'
+  | 'attendance_sessions'
+  | 'financial_ledger'
+  | 'literary_report'
+  | 'board_members'
+  | 'partners';
+
+export async function fetchAllAdminCollections(): Promise<Record<string, unknown>> {
+  const res = await adminFetch('/api/admin/collections');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load admin collections', res.status);
+  }
+  const data = await res.json();
+  return data?.collections && typeof data.collections === 'object'
+    ? (data.collections as Record<string, unknown>)
+    : {};
+}
+
+export async function fetchAdminCollection<T>(
+  key: AdminCollectionKey
+): Promise<{ data: T | null; updatedAtMs: number | null }> {
+  const res = await adminFetch(`/api/admin/collections/${encodeURIComponent(key)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load collection', res.status);
+  }
+  const json = await res.json();
+  return {
+    data: (json?.data ?? null) as T | null,
+    updatedAtMs: typeof json?.updatedAtMs === 'number' ? json.updatedAtMs : null,
+  };
+}
+
+export async function saveAdminCollection<T>(
+  key: AdminCollectionKey,
+  data: T
+): Promise<{ updatedAtMs: number }> {
+  const res = await adminFetch(`/api/admin/collections/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ data }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to save collection', res.status);
+  }
+  const json = await res.json();
+  return { updatedAtMs: Number(json?.updatedAtMs ?? Date.now()) };
 }
 
 async function adminFetch(input: string, init: RequestInit = {}): Promise<Response> {
@@ -126,10 +299,18 @@ async function adminFetch(input: string, init: RequestInit = {}): Promise<Respon
     if (typeof init.body === 'string' && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
-    return fetch(input, { ...init, headers });
+    const res = await fetchWithTimeout(input, { ...init, headers, cache: 'no-store' });
+    if (res.status === 401) {
+      clearExpiredAdminSession();
+    }
+    return res;
   }
   const { authFetch } = await import('./firebase');
-  return authFetch(input, init);
+  const res = await authFetch(input, { ...init, cache: 'no-store' });
+  if (res.status === 401) {
+    clearExpiredAdminSession();
+  }
+  return res;
 }
 
 export function getRecentCodes(): TrackingStatusRecord[] {
@@ -157,9 +338,11 @@ export async function fetchPublicBootstrap(): Promise<{
   settings: DelegationSettings;
   siteImages: SiteImages;
   opinionsSummary: OpinionsSummary;
+  portalActivities: PortalActivityRecord[];
+  portalNews: PortalNewsRecord[];
 }> {
   try {
-    const res = await fetch('/api/public/bootstrap');
+    const res = await fetchWithTimeout('/api/public/bootstrap');
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
@@ -169,6 +352,8 @@ export async function fetchPublicBootstrap(): Promise<{
       settings: data.settings ?? DEFAULT_SETTINGS,
       siteImages: data.siteImages ?? DEFAULT_SITE_IMAGES,
       opinionsSummary: data.opinionsSummary ?? { opinions: [], averageRating: 0, totalCount: 0 },
+      portalActivities: Array.isArray(data.portalActivities) ? data.portalActivities : [],
+      portalNews: Array.isArray(data.portalNews) ? data.portalNews : [],
     };
   } catch (error) {
     console.warn('Using default bootstrap fallback:', error);
@@ -177,13 +362,15 @@ export async function fetchPublicBootstrap(): Promise<{
       settings: DEFAULT_SETTINGS,
       siteImages: DEFAULT_SITE_IMAGES,
       opinionsSummary: { opinions: [], averageRating: 0, totalCount: 0 },
+      portalActivities: [],
+      portalNews: [],
     };
   }
 }
 
 export async function fetchPublicOpinions(): Promise<OpinionsSummary> {
   try {
-    const res = await fetch('/api/opinions');
+    const res = await fetchWithTimeout('/api/opinions');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     return {
@@ -203,7 +390,7 @@ export async function submitPublicOpinion(input: {
   comment: string;
   lang: Language;
 }): Promise<{ record: ScoutOpinionRecord; summary: OpinionsSummary }> {
-  const res = await fetch('/api/opinions', {
+  const res = await fetchWithTimeout('/api/opinions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -221,7 +408,133 @@ export async function deleteAdminOpinion(id: number): Promise<void> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Unable to delete opinion');
+    throw createApiError(err.error || 'Unable to delete opinion', res.status);
+  }
+}
+
+export interface PortalActivityPayload {
+  titleAr: string;
+  titleFr?: string;
+  descriptionAr: string;
+  descriptionFr?: string;
+  category: ActivityCategory;
+  date?: string;
+  locationAr?: string;
+  locationFr?: string;
+  imageUrl?: string;
+  participantsCount?: number;
+}
+
+export async function fetchAdminPortalActivities(): Promise<PortalActivityRecord[]> {
+  const res = await adminFetch('/api/admin/portal-activities');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load activities', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.activities) ? (data.activities as PortalActivityRecord[]) : [];
+}
+
+export async function createPortalActivity(
+  payload: PortalActivityPayload
+): Promise<PortalActivityRecord> {
+  const res = await adminFetch('/api/admin/portal-activities', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to create activity', res.status);
+  }
+  const data = await res.json();
+  return data.record as PortalActivityRecord;
+}
+
+export async function updatePortalActivity(
+  id: number,
+  payload: PortalActivityPayload
+): Promise<PortalActivityRecord> {
+  const res = await adminFetch(`/api/admin/portal-activities/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to update activity', res.status);
+  }
+  const data = await res.json();
+  return data.record as PortalActivityRecord;
+}
+
+export async function deletePortalActivity(id: number): Promise<void> {
+  const res = await adminFetch(`/api/admin/portal-activities/${id}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to delete activity', res.status);
+  }
+}
+
+export interface PortalNewsPayload {
+  tagAr?: string;
+  tagFr?: string;
+  titleAr: string;
+  titleFr?: string;
+  summaryAr: string;
+  summaryFr?: string;
+  dateLabel?: string;
+  imageUrl?: string;
+  isCta?: boolean;
+  isPublished?: boolean;
+}
+
+export async function fetchAdminNews(): Promise<PortalNewsRecord[]> {
+  const res = await adminFetch('/api/admin/news');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load news', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.news) ? (data.news as PortalNewsRecord[]) : [];
+}
+
+export async function createPortalNews(payload: PortalNewsPayload): Promise<PortalNewsRecord> {
+  const res = await adminFetch('/api/admin/news', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to create news item', res.status);
+  }
+  const data = await res.json();
+  return data.record as PortalNewsRecord;
+}
+
+export async function updatePortalNews(
+  id: number,
+  payload: PortalNewsPayload
+): Promise<PortalNewsRecord> {
+  const res = await adminFetch(`/api/admin/news/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to update news item', res.status);
+  }
+  const data = await res.json();
+  return data.record as PortalNewsRecord;
+}
+
+export async function deletePortalNews(id: number): Promise<void> {
+  const res = await adminFetch(`/api/admin/news/${id}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to delete news item', res.status);
   }
 }
 
@@ -237,7 +550,7 @@ export async function saveDelegationStats(stats: DelegationStats): Promise<void>
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to save stats');
+    throw createApiError(err.error || 'Failed to save stats', res.status);
   }
 }
 
@@ -253,7 +566,7 @@ export async function saveDelegationSettings(settings: DelegationSettings): Prom
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to save settings');
+    throw createApiError(err.error || 'Failed to save settings', res.status);
   }
 }
 
@@ -273,16 +586,16 @@ export async function saveSiteImage(slot: 'hero' | 'about', imageUrl: string): P
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to save image');
+    throw createApiError(err.error || 'Failed to save image', res.status);
   }
 }
 
 export async function submitRegistration(input: RegistrationPayload): Promise<TrackingStatusRecord> {
-  const res = await fetch('/api/registrations', {
+  const res = await fetchWithTimeout('/api/registrations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
-  });
+  }, 20_000);
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'Failed to submit registration');
@@ -295,7 +608,7 @@ export async function submitRegistration(input: RegistrationPayload): Promise<Tr
 
 export async function lookupTrackingStatus(rawCode: string): Promise<TrackingStatusRecord | null> {
   const code = normalizeTrackingCode(rawCode);
-  const res = await fetch(`/api/tracking/${encodeURIComponent(code)}`);
+  const res = await fetchWithTimeout(`/api/tracking/${encodeURIComponent(code)}`);
   if (res.status === 404) return null;
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -313,7 +626,7 @@ export async function fetchAllRegistrations(): Promise<RegistrationRecord[]> {
   const res = await adminFetch('/api/admin/registrations');
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to load registrations');
+    throw createApiError(err.error || 'Failed to load registrations', res.status);
   }
   const data = await res.json();
   return (data.registrations ?? []) as RegistrationRecord[];
@@ -330,7 +643,7 @@ export async function updateRegistrationStatus(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to update status');
+    throw createApiError(err.error || 'Failed to update status', res.status);
   }
 }
 
@@ -342,7 +655,7 @@ export async function deleteRegistrationRecord(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to delete registration');
+    throw createApiError(err.error || 'Failed to delete registration', res.status);
   }
   const data = await res.json();
   return {
@@ -362,7 +675,7 @@ export async function batchManageRegistrations(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to perform batch operation');
+    throw createApiError(err.error || 'Failed to perform batch operation', res.status);
   }
   const data = await res.json();
   return {
@@ -377,7 +690,7 @@ export async function resetAdminDataOnly(): Promise<DelegationStats> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to reset admin data');
+    throw createApiError(err.error || 'Failed to reset admin data', res.status);
   }
   const data = await res.json();
   return (data.stats ?? DEFAULT_STATS) as DelegationStats;
@@ -389,6 +702,6 @@ export async function seedDelegationDefaults(): Promise<void> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to seed defaults');
+    throw createApiError(err.error || 'Failed to seed defaults', res.status);
   }
 }

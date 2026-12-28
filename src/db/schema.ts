@@ -163,3 +163,73 @@ export const scoutOpinions = pgTable(
     ),
   ]
 );
+
+export const portalActivities = pgTable(
+  'portal_activities',
+  {
+    id: serial('id').primaryKey(),
+    titleAr: text('title_ar').notNull(),
+    titleFr: text('title_fr').notNull().default(''),
+    descriptionAr: text('description_ar').notNull(),
+    descriptionFr: text('description_fr').notNull().default(''),
+    category: text('category').notNull().default('camp'),
+    activityDate: text('activity_date').notNull().default(''),
+    locationAr: text('location_ar').notNull().default(''),
+    locationFr: text('location_fr').notNull().default(''),
+    imageUrl: text('image_url'),
+    participantsCount: integer('participants_count').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('portal_activities_created_at_idx').on(table.createdAt),
+    index('portal_activities_category_idx').on(table.category),
+    check(
+      'portal_activities_category_check',
+      sql`${table.category} IN ('camp', 'community', 'training', 'cultural')`
+    ),
+    check(
+      'portal_activities_participants_check',
+      sql`${table.participantsCount} >= 0`
+    ),
+  ]
+);
+
+export const portalNews = pgTable(
+  'portal_news',
+  {
+    id: serial('id').primaryKey(),
+    tagAr: text('tag_ar').notNull().default('إعلان رسمي'),
+    tagFr: text('tag_fr').notNull().default('Annonce officielle'),
+    titleAr: text('title_ar').notNull(),
+    titleFr: text('title_fr').notNull().default(''),
+    summaryAr: text('summary_ar').notNull(),
+    summaryFr: text('summary_fr').notNull().default(''),
+    dateLabel: text('date_label').notNull().default('2026'),
+    imageUrl: text('image_url'),
+    isCta: boolean('is_cta').notNull().default(false),
+    isPublished: boolean('is_published').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('portal_news_created_at_idx').on(table.createdAt),
+    index('portal_news_published_idx').on(table.isPublished),
+  ]
+);
+
+export const adminCollections = pgTable(
+  'admin_collections',
+  {
+    collectionKey: text('collection_key').primaryKey(),
+    payloadJson: text('payload_json').notNull().default('[]'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    check(
+      'admin_collections_key_check',
+      sql`${table.collectionKey} IN ('planned_activities', 'tech_sheets', 'authority_notices', 'camps', 'attendance_sessions', 'financial_ledger', 'literary_report', 'board_members', 'partners')`
+    ),
+  ]
+);
+

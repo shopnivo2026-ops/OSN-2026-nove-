@@ -101,6 +101,38 @@ export interface ActivityItem {
   participantsCount: number;
 }
 
+export interface PortalActivityRecord {
+  id: number;
+  titleAr: string;
+  titleFr: string;
+  descriptionAr: string;
+  descriptionFr: string;
+  category: ActivityCategory;
+  date: string;
+  locationAr: string;
+  locationFr: string;
+  imageUrl?: string;
+  participantsCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface PortalNewsRecord {
+  id: number;
+  tagAr: string;
+  tagFr: string;
+  titleAr: string;
+  titleFr: string;
+  summaryAr: string;
+  summaryFr: string;
+  dateLabel: string;
+  imageUrl?: string;
+  isCta: boolean;
+  isPublished: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface ContactMessageRecord {
   id: string;
   name: string;
@@ -418,6 +450,48 @@ export const DEFAULT_ACTIVITIES: ActivityItem[] = [
     locationAr: 'دار الشباب جمعة سحيم، إقليم آسفي',
     locationFr: 'Dar Chabab Jemaat Shaim, Safi',
     participantsCount: 68,
+  },
+];
+
+export const DEFAULT_PORTAL_NEWS: Omit<PortalNewsRecord, 'id' | 'createdAtMs' | 'updatedAtMs'>[] = [
+  {
+    tagAr: 'إعلان رسمي',
+    tagFr: 'Annonce officielle',
+    titleAr: 'انطلاق التسجيل والانخراط للموسم الكشفي',
+    titleFr: 'Ouverture des inscriptions pour la saison scoute',
+    summaryAr:
+      'باب الانخراط مفتوح الآن عبر الاستمارة الإلكترونية لجميع الفئات العمرية بمندوبية جمعة سحيم، مع إمكانية تتبع الطلب فوراً برمز المتابعة.',
+    summaryFr:
+      'Les inscriptions en ligne sont ouvertes pour toutes les tranches d’âge de la délégation Jemaat Shaim, avec suivi instantané par code.',
+    dateLabel: '2026',
+    isCta: true,
+    isPublished: true,
+  },
+  {
+    tagAr: 'خبر المندوبية',
+    tagFr: 'Actualité de la délégation',
+    titleAr: 'استقبال المنخرطين الجدد بمقر دار الشباب جمعة سحيم',
+    titleFr: 'Accueil des nouveaux membres à Dar Chabab Jemaat Shaim',
+    summaryAr:
+      'تستقبل أطر مندوبية جمعة سحيم المنخرطين وأولياء الأمور بمقرها الرسمي بدار الشباب جمعة سحيم لإتمام ملفات التسجيل والتعريف بالأفواج.',
+    summaryFr:
+      'Les cadres de la délégation accueillent les jeunes et leurs parents au siège officiel à Dar Chabab Jemaat Shaim pour finaliser les dossiers.',
+    dateLabel: '2026',
+    isCta: false,
+    isPublished: true,
+  },
+  {
+    tagAr: 'تحديث المنصة',
+    tagFr: 'Mise à jour du portail',
+    titleAr: 'تفعيل خدمة التتبع الإلكتروني وتحميل الاستمارة الإلكترونية',
+    titleFr: 'Activation du suivi en ligne et du formulaire électronique',
+    summaryAr:
+      'بات بإمكان كل منخرط الاطلاع على حالة ملفه وتحميل استمارته الإلكترونية بجميع معطياته مباشرة من قسم تتبع الطلب.',
+    summaryFr:
+      'Chaque adhérent peut désormais consulter l’état de son dossier et télécharger son formulaire électronique complet depuis l’espace de suivi.',
+    dateLabel: '2026',
+    isCta: false,
+    isPublished: true,
   },
 ];
 

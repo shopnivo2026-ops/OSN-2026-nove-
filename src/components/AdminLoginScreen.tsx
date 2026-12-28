@@ -11,6 +11,7 @@ import {
   stripInvisibleMarks,
   validateInitialPasswordSetup,
 } from '../utils/adminSetup';
+import { PWAInstallButton } from './PWAInstallButton';
 import { ScoutAlert } from './ScoutAlert';
 import {
   ArrowLeftIcon,
@@ -24,10 +25,15 @@ import {
 
 interface AdminLoginScreenProps {
   lang: Language;
+  initialNotice?: string | null;
   onLoginSuccess?: (username: string) => void;
 }
 
-export function AdminLoginScreen({ lang, onLoginSuccess }: AdminLoginScreenProps) {
+export function AdminLoginScreen({
+  lang,
+  initialNotice = null,
+  onLoginSuccess,
+}: AdminLoginScreenProps) {
   const t = getTranslations(lang);
   const isRtl = lang === 'ar';
 
@@ -41,7 +47,13 @@ export function AdminLoginScreen({ lang, onLoginSuccess }: AdminLoginScreenProps
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(initialNotice);
+
+  useEffect(() => {
+    if (initialNotice) {
+      setInfoMsg(initialNotice);
+    }
+  }, [initialNotice]);
 
   useEffect(() => {
     let active = true;
@@ -220,8 +232,8 @@ export function AdminLoginScreen({ lang, onLoginSuccess }: AdminLoginScreenProps
             <h1 className="font-[var(--font-display)] font-extrabold text-[1.2rem] text-[#073B70] leading-tight">
               {requiresInitialSetup
                 ? lang === 'ar'
-                  ? 'تعيين كلمة المرور الجديدة'
-                  : 'Définir le mot de passe'
+                  ? 'إنشاء حساب إدارة جديد'
+                  : 'Créer le compte administrateur'
                 : t.adminTitle}
             </h1>
             <p className="text-[12px] text-[var(--scout-text-muted)] mt-0.5 truncate">
@@ -241,8 +253,8 @@ export function AdminLoginScreen({ lang, onLoginSuccess }: AdminLoginScreenProps
           <form onSubmit={handleSetupSubmit} className="p-6 space-y-3.5" noValidate>
             <div className="rounded-xl bg-[#F3F7FC] border border-[#D4E2F4] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#073B70]">
               {lang === 'ar'
-                ? 'إعداد لمرة واحدة: عيّن كلمة مرور الإدارة الجديدة ليتم تخزينها وحفظها مباشرة في قاعدة البيانات، ولن تظهر هذه الخطوة مرة أخرى.'
-                : 'Configuration unique : définissez le mot de passe administrateur pour l’enregistrer directement dans la base de données.'}
+                ? 'مرحباً بك: تم تصفير الإدارة، يرجى إنشاء حساب إدارة جديد الآن (اسم المستخدم وكلمة المرور) ليُحفظ مباشرة في قاعدة البيانات.'
+                : 'Bienvenue : créez maintenant votre nouveau compte administrateur pour le sauvegarder dans la base de données.'}
             </div>
 
             <div>
@@ -395,8 +407,8 @@ export function AdminLoginScreen({ lang, onLoginSuccess }: AdminLoginScreenProps
                     ? 'جاري الحفظ والدخول...'
                     : 'Enregistrement...'
                   : lang === 'ar'
-                  ? 'حفظ كلمة المرور والدخول'
-                  : 'Enregistrer et accéder'}
+                  ? 'إنشاء الحساب والدخول للإدارة'
+                  : 'Créer le compte et accéder'}
               </span>
               {!loading &&
                 (isRtl ? (
@@ -523,14 +535,17 @@ export function AdminLoginScreen({ lang, onLoginSuccess }: AdminLoginScreenProps
           </form>
         )}
 
-        {/* Minimal footer notice */}
-        <div className="px-7 py-3 bg-[#F7F9FC] border-t border-[var(--scout-border-subtle)] flex items-center gap-2 text-[12px] text-[var(--scout-text-muted)]">
-          <LockIcon className="w-3.5 h-3.5 text-[#073B70] shrink-0" />
-          <span>
-            {lang === 'ar'
-              ? 'ولوج مخصص للإدارة فقط'
-              : 'Accès réservé à l’administration'}
-          </span>
+        {/* Minimal footer notice & Admin App install */}
+        <div className="px-5 py-3 bg-[#F7F9FC] border-t border-[var(--scout-border-subtle)] flex items-center justify-between gap-2 text-[12px] text-[var(--scout-text-muted)]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <LockIcon className="w-3.5 h-3.5 text-[#073B70] shrink-0" />
+            <span className="truncate">
+              {lang === 'ar'
+                ? 'ولوج مخصص للإدارة فقط'
+                : 'Accès réservé'}
+            </span>
+          </div>
+          <PWAInstallButton lang={lang} variant="compact" className="shrink-0" />
         </div>
       </div>
     </section>

@@ -83,7 +83,7 @@ export function Header({ lang, activeView, onNavigate, onToggleLang }: HeaderPro
           </div>
         </button>
 
-        {/* Desktop navigation links — permanently visible across all devices */}
+        {/* Navigation links */}
         <nav
           className="flex items-center gap-6 text-[13.5px] font-semibold text-[#073B70]/85"
           aria-label="Main"
@@ -96,6 +96,8 @@ export function Header({ lang, activeView, onNavigate, onToggleLang }: HeaderPro
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
+                title={item.label}
+                aria-label={item.label}
                 className={`group scout-nav-link inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 py-1.5 transition-colors duration-200 cursor-pointer ${
                   isActive
                     ? 'text-[#073B70] scout-nav-link-active'
@@ -128,6 +130,7 @@ export function Header({ lang, activeView, onNavigate, onToggleLang }: HeaderPro
           <button
             type="button"
             onClick={() => onNavigate('admin')}
+            aria-label={t.navAdmin}
             className={`inline-flex scout-btn min-h-[36px] px-3.5 text-[12.5px] shrink-0 ${
               activeView === 'admin' ? 'scout-btn-primary' : 'scout-btn-navy'
             }`}

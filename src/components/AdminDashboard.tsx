@@ -3,34 +3,31 @@ import {
   CloseIcon,
   DatabaseIcon,
   DownloadIcon,
-  LogOutIcon,
   PrinterIcon,
   RotateCcwIcon,
   SearchIcon,
-  SettingsIcon,
   SpinnerIcon,
-  StarIcon,
   TrashIcon,
   UserIcon,
   WhatsAppIcon,
   XCircleIcon,
 } from './ScoutIcons';
 import { ScoutAlert } from './ScoutAlert';
+import { ScoutToast, type ScoutToastMessage, type ScoutToastVariant } from './ScoutToast';
 import { onAuthStateChanged, type User } from '@firebase/auth';
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { getTranslations } from '../i18n/translations';
 import { auth, signOutUser } from '../services/firebase';
 import {
-  adminChangePassword,
   adminLogoutSession,
   batchManageRegistrations,
-  deleteAdminOpinion,
   deleteRegistrationRecord,
   fetchAllRegistrations,
-  fetchPublicOpinions,
   getAdminSessionUser,
+  isUnauthorizedError,
+  onAdminSessionExpired,
   resetAdminDataOnly,
-  saveDelegationSettings,
   saveDelegationStats,
   seedDelegationDefaults,
   updateRegistrationStatus,
@@ -44,6 +41,8 @@ import {
   type DelegationStats,
   type Language,
   type OpinionsSummary,
+  type PortalActivityRecord,
+  type PortalNewsRecord,
   type RegistrationRecord,
   type SiteImages,
 } from '../types/scout';
@@ -59,15 +58,42 @@ import {
   renderReplyTemplate,
 } from '../utils/adminAnalytics';
 import { AdminLoginScreen } from './AdminLoginScreen';
+import { ADMIN_NAV_ITEMS, AdminSidebar, type AdminTabId } from './AdminSidebar';
+import { AdminStageBadge } from './AdminStageBadge';
+import { PWAInstallButton } from './PWAInstallButton';
 
+const AdminActivitiesTab = lazy(() =>
+  import('./AdminActivitiesTab').then((m) => ({ default: m.AdminActivitiesTab }))
+);
+const AdminGalleryTab = lazy(() =>
+  import('./AdminGalleryTab').then((m) => ({ default: m.AdminGalleryTab }))
+);
+const AdminNewsTab = lazy(() =>
+  import('./AdminNewsTab').then((m) => ({ default: m.AdminNewsTab }))
+);
+const AdminPartnersTab = lazy(() =>
+  import('./AdminPartnersTab').then((m) => ({ default: m.AdminPartnersTab }))
+);
 const AdminChartsSection = lazy(() =>
   import('./AdminChartsSection').then((m) => ({ default: m.AdminChartsSection }))
 );
 const AdminIntakeTools = lazy(() =>
   import('./AdminIntakeTools').then((m) => ({ default: m.AdminIntakeTools }))
 );
-const AdminMediaTab = lazy(() =>
-  import('./AdminMediaTab').then((m) => ({ default: m.AdminMediaTab }))
+const AdminCampsTab = lazy(() =>
+  import('./AdminCampsTab').then((m) => ({ default: m.AdminCampsTab }))
+);
+const AdminAttendanceTab = lazy(() =>
+  import('./AdminAttendanceTab').then((m) => ({ default: m.AdminAttendanceTab }))
+);
+const AdminReportsTab = lazy(() =>
+  import('./AdminReportsTab').then((m) => ({ default: m.AdminReportsTab }))
+);
+const AdminBoardTab = lazy(() =>
+  import('./AdminBoardTab').then((m) => ({ default: m.AdminBoardTab }))
+);
+const AdminSettingsTab = lazy(() =>
+  import('./AdminSettingsTab').then((m) => ({ default: m.AdminSettingsTab }))
 );
 const AdminRosterTable = lazy(() =>
   import('./AdminRosterTable').then((m) => ({ default: m.AdminRosterTable }))
@@ -78,7 +104,7 @@ const ReceiptCard = lazy(() =>
 
 function AdminTabFallback({ lang }: { lang: Language }) {
   return (
-    <div className="scout-card p-10 flex items-center justify-center">
+    <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-10 flex items-center justify-center">
       <div className="inline-flex items-center gap-2.5 text-[13.5px] font-bold text-[#073B70]">
         <SpinnerIcon className="w-4 h-4 animate-spin text-[#F47721]" />
         <span>{lang === 'ar' ? 'جاري تحميل القسم...' : 'Chargement de la section...'}</span>
@@ -93,20 +119,15 @@ interface AdminDashboardProps {
   settings: DelegationSettings;
   siteImages: SiteImages;
   opinionsSummary: OpinionsSummary;
+  portalActivities: PortalActivityRecord[];
+  portalNews: PortalNewsRecord[];
   onStatsUpdated: (next: DelegationStats) => void;
   onSettingsUpdated: (next: DelegationSettings) => void;
   onSiteImagesUpdated: (next: SiteImages) => void;
   onOpinionsUpdated: (next: OpinionsSummary) => void;
+  onPortalActivitiesUpdated: (next: PortalActivityRecord[]) => void;
+  onPortalNewsUpdated: (next: PortalNewsRecord[]) => void;
 }
-
-type AdminTab =
-  | 'registrations'
-  | 'analytics'
-  | 'roster'
-  | 'intake'
-  | 'stats'
-  | 'media'
-  | 'settings';
 
 export function AdminDashboard({
   lang,
@@ -114,25 +135,52 @@ export function AdminDashboard({
   settings,
   siteImages,
   opinionsSummary,
+  portalActivities,
+  portalNews,
   onStatsUpdated,
   onSettingsUpdated,
   onSiteImagesUpdated,
   onOpinionsUpdated,
+  onPortalActivitiesUpdated,
+  onPortalNewsUpdated,
 }: AdminDashboardProps) {
+  const isAr = lang === 'ar';
   const t = getTranslations(lang);
   const [user, setUser] = useState<User | null>(null);
   const [dbAdminUser, setDbAdminUser] = useState<string | null>(() => getAdminSessionUser());
   const [authReady, setAuthReady] = useState(false);
-  const [activeTab, setActiveTab] = useState<AdminTab>('registrations');
+  const [activeTab, setActiveTab] = useState<AdminTabId>('registrations');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [currentPwd, setCurrentPwd] = useState('');
-  const [newPwd, setNewPwd] = useState('');
-  const [pwdFeedback, setPwdFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<ScoutToastMessage | null>(null);
+
+  const notify = useCallback(
+    (text: string, variant: ScoutToastVariant = 'success', title?: string) => {
+      setToast({
+        id: Date.now(),
+        variant,
+        title:
+          title ??
+          (variant === 'success'
+            ? isAr
+              ? 'تمت العملية بنجاح'
+              : 'Succès'
+            : variant === 'error'
+            ? isAr
+              ? 'تنبيه خطأ'
+              : 'Erreur'
+            : isAr
+            ? 'إشعار إداري'
+            : 'Notification'),
+        text,
+      });
+    },
+    [isAr]
+  );
 
   const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
-  const [draftStats, setDraftStats] = useState<DelegationStats>(stats);
-  const [draftSettings, setDraftSettings] = useState<DelegationSettings>(settings);
   const [notesByCode, setNotesByCode] = useState<Record<string, string>>({});
   const [autoSyncCounters, setAutoSyncCounters] = useState(true);
   const [previewReceipt, setPreviewReceipt] = useState<RegistrationRecord | null>(null);
@@ -148,19 +196,34 @@ export function AdminDashboard({
   const [stageFilter, setStageFilter] = useState('all');
 
   useEffect(() => {
-    setDraftStats(stats);
-  }, [stats]);
-
-  useEffect(() => {
-    setDraftSettings(settings);
-  }, [settings]);
-
-  useEffect(() => {
     return onAuthStateChanged(auth, (current) => {
       setUser(current);
       setAuthReady(true);
     });
   }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    const expiredMsg = isAr
+      ? 'انتهت صلاحية جلسة الإدارة أو تمت إعادة تشغيل الخادم. يرجى تسجيل الدخول مجدداً.'
+      : 'Votre session administrateur a expiré ou le serveur a redémarré. Veuillez vous reconnecter.';
+    setDbAdminUser(null);
+    setRegistrations([]);
+    setSelectedCodes([]);
+    setPreviewReceipt(null);
+    setConfirmDeleteMember(null);
+    setConfirmBatchDelete(false);
+    setConfirmResetData(false);
+    setFeedback(null);
+    setSessionExpiredNotice(expiredMsg);
+    if (auth.currentUser) {
+      signOutUser().catch(() => {});
+    }
+    notify(expiredMsg, 'warning', isAr ? 'انتهت الجلسة' : 'Session expirée');
+  }, [isAr, notify]);
+
+  useEffect(() => {
+    return onAdminSessionExpired(handleSessionExpired);
+  }, [handleSessionExpired]);
 
   const isFirebaseAdmin = Boolean(
     user && user.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
@@ -174,12 +237,16 @@ export function AdminDashboard({
       const regs = await fetchAllRegistrations();
       setRegistrations(regs);
     } catch (err) {
+      if (isUnauthorizedError(err)) {
+        handleSessionExpired();
+        return;
+      }
       console.error('Admin load error:', err);
-      setFeedback(
-        lang === 'ar'
-          ? 'تعذر تحميل قائمة الطلبات من الخادم. يرجى المحاولة مرة أخرى.'
-          : 'Impossible de charger les demandes depuis le serveur.'
-      );
+      const msg = isAr
+        ? 'تعذر تحميل قائمة الطلبات من الخادم. يرجى المحاولة مرة أخرى.'
+        : 'Impossible de charger les demandes depuis le serveur.';
+      setFeedback(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -201,48 +268,6 @@ export function AdminDashboard({
     setRegistrations([]);
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPwdFeedback(null);
-    if (!currentPwd || newPwd.length < 6) {
-      setPwdFeedback({
-        type: 'err',
-        text:
-          lang === 'ar'
-            ? 'كلمة المرور الجديدة يجب أن تتكون من 6 أحرف أو أرقام على الأقل.'
-            : 'Le nouveau mot de passe doit contenir au moins 6 caractères.',
-      });
-      return;
-    }
-    setBusy(true);
-    try {
-      await adminChangePassword(currentPwd, newPwd);
-      setCurrentPwd('');
-      setNewPwd('');
-      setPwdFeedback({
-        type: 'ok',
-        text:
-          lang === 'ar'
-            ? 'تم تحديث كلمة المرور المشفرة في قاعدة البيانات بنجاح.'
-            : 'Mot de passe mis à jour avec succès.',
-      });
-    } catch (err) {
-      setPwdFeedback({
-        type: 'err',
-        text:
-          err instanceof Error && err.message.includes('incorrect')
-            ? lang === 'ar'
-              ? 'كلمة المرور الحالية غير صحيحة.'
-              : 'Mot de passe actuel incorrect.'
-            : lang === 'ar'
-            ? 'تعذر تحديث كلمة المرور.'
-            : 'Impossible de mettre à jour le mot de passe.',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const filteredRegistrations = useMemo(
     () =>
       filterRegistrations(registrations, {
@@ -260,10 +285,10 @@ export function AdminDashboard({
   );
 
   const uniqueTroops = useMemo(() => {
-    const set = new Set<string>(SCOUT_TROOPS.map((tr) => (lang === 'ar' ? tr.ar : tr.fr)));
+    const set = new Set<string>(SCOUT_TROOPS.map((tr) => (isAr ? tr.ar : tr.fr)));
     registrations.forEach((r) => set.add(r.troop));
     return Array.from(set);
-  }, [registrations, lang]);
+  }, [registrations, isAr]);
 
   const handleExportCsv = () => {
     const csv = buildRegistrationsCsv(filteredRegistrations, lang);
@@ -278,84 +303,24 @@ export function AdminDashboard({
     URL.revokeObjectURL(url);
   };
 
-  const handleSaveStats = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFeedback(null);
-
-    const numericFields = [
-      draftStats.membersCount,
-      draftStats.activitiesCount,
-      draftStats.campsCount,
-      draftStats.troopsCount,
-    ];
-    const hasInvalidCount = numericFields.some(
-      (n) => typeof n !== 'number' || !Number.isFinite(n) || !Number.isInteger(n) || n < 0 || n > 1000000
-    );
-    const trimmedYear = String(draftStats.seasonYear ?? '').trim();
-    if (hasInvalidCount || !/^[0-9]{4}(-[0-9]{4})?$/.test(trimmedYear)) {
-      setFeedback(
-        lang === 'ar'
-          ? 'يرجى إدخال أعداد صحيحة موجبة وصيغة سنة صالحة (مثال: 2026 أو 2026-2027).'
-          : 'Veuillez saisir des entiers positifs valides et une année valide (ex: 2026 ou 2026-2027).'
-      );
-      return;
-    }
-
-    const sanitizedStats: DelegationStats = {
-      membersCount: draftStats.membersCount,
-      activitiesCount: draftStats.activitiesCount,
-      campsCount: draftStats.campsCount,
-      troopsCount: draftStats.troopsCount,
-      seasonYear: trimmedYear,
-    };
-
-    setBusy(true);
-    try {
-      await saveDelegationStats(sanitizedStats);
-      setDraftStats(sanitizedStats);
-      onStatsUpdated(sanitizedStats);
-      setFeedback(t.statsSaved);
-    } catch (err) {
-      console.error('Failed saving stats:', err);
-      setFeedback(lang === 'ar' ? 'تعذر حفظ الإحصائيات.' : 'Erreur lors de la sauvegarde.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setFeedback(null);
-    try {
-      await saveDelegationSettings(draftSettings);
-      onSettingsUpdated(draftSettings);
-      setFeedback(
-        lang === 'ar'
-          ? 'تم حفظ معلومات التواصل وروابط الشبكات بنجاح.'
-          : 'Coordonnées et liens sociaux mis à jour.'
-      );
-    } catch (err) {
-      console.error('Failed saving settings:', err);
-      setFeedback(lang === 'ar' ? 'تعذر حفظ الإعدادات.' : 'Erreur lors de la sauvegarde.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleSeed = async () => {
     setBusy(true);
     setFeedback(null);
     try {
       await seedDelegationDefaults();
-      setFeedback(lang === 'ar' ? 'تمت تهيئة البيانات الأساسية بنجاح.' : 'Données initialisées.');
+      const msg = isAr ? 'تمت تهيئة البيانات الأساسية بنجاح.' : 'Données initialisées.';
+      notify(msg, 'success');
     } catch (err) {
+      if (isUnauthorizedError(err)) {
+        handleSessionExpired();
+        return;
+      }
       console.error('Seed failed:', err);
-      setFeedback(
-        lang === 'ar'
-          ? 'تعذر تهيئة البيانات الأساسية. يرجى المحاولة مرة أخرى.'
-          : 'Impossible d\'initialiser les données par défaut.'
-      );
+      const msg = isAr
+        ? 'تعذر تهيئة البيانات الأساسية. يرجى المحاولة مرة أخرى.'
+        : "Impossible d'initialiser les données par défaut.";
+      setFeedback(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -382,18 +347,23 @@ export function AdminDashboard({
         }
       }
 
-      setFeedback(
-        lang === 'ar'
+      notify(
+        isAr
           ? 'تم تحديث حالة الطلب وتزامن العداد بنجاح.'
-          : 'Statut mis à jour et compteur synchronisé.'
+          : 'Statut mis à jour et compteur synchronisé.',
+        nextStatus === 'rejected' ? 'warning' : 'success'
       );
     } catch (err) {
+      if (isUnauthorizedError(err)) {
+        handleSessionExpired();
+        return;
+      }
       console.error('Status update failed:', err);
-      setFeedback(
-        lang === 'ar'
-          ? 'تعذر تحديث حالة الطلب. يرجى المحاولة مرة أخرى.'
-          : 'Impossible de mettre à jour le statut de la demande.'
-      );
+      const msg = isAr
+        ? 'تعذر تحديث حالة الطلب. يرجى المحاولة مرة أخرى.'
+        : 'Impossible de mettre à jour le statut de la demande.';
+      setFeedback(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -416,16 +386,21 @@ export function AdminDashboard({
         onStatsUpdated(nextStats);
       }
       setConfirmDeleteMember(null);
-      setFeedback(
-        lang === 'ar'
+      notify(
+        isAr
           ? `تم حذف ملف المنخرط (${target.fullName}) بنجاح.`
-          : `Le dossier de ${target.fullName} a été supprimé avec succès.`
+          : `Le dossier de ${target.fullName} a été supprimé avec succès.`,
+        'warning'
       );
     } catch (err) {
+      if (isUnauthorizedError(err)) {
+        handleSessionExpired();
+        return;
+      }
       console.error('Delete member failed:', err);
-      setFeedback(
-        lang === 'ar' ? 'تعذر حذف المنخرط. يرجى المحاولة مرة أخرى.' : 'Erreur lors de la suppression.'
-      );
+      const msg = isAr ? 'تعذر حذف المنخرط. يرجى المحاولة مرة أخرى.' : 'Erreur lors de la suppression.';
+      setFeedback(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -436,21 +411,43 @@ export function AdminDashboard({
     setFeedback(null);
     try {
       const zeroStats = await resetAdminDataOnly();
+      try {
+        [
+          'osn_admin_planned_activities_v1',
+          'osn_admin_tech_sheets_v1',
+          'osn_admin_authority_notices_v1',
+          'osn_admin_camps_activities_v1',
+          'osn_admin_attendance_sessions_v1',
+          'osn_admin_financial_ledger_v1',
+          'osn_admin_literary_report_v1',
+          'osn_admin_board_members_v1',
+          'osn_admin_partners_companies_v1',
+        ].forEach((k) => localStorage.removeItem(k));
+      } catch {
+        // Ignore storage errors
+      }
       setRegistrations([]);
       setSelectedCodes([]);
-      setDraftStats(zeroStats);
       onStatsUpdated(zeroStats);
+      onPortalActivitiesUpdated([]);
+      onPortalNewsUpdated([]);
+      onOpinionsUpdated({ opinions: [], averageRating: 0, totalCount: 0 });
       setConfirmResetData(false);
-      setFeedback(
-        lang === 'ar'
-          ? 'تم تصفير معطيات الإدارة ومسح جميع المنخرطين مع الحفاظ على الإعدادات والصور بنجاح.'
-          : 'Données admin réinitialisées et adhérents supprimés en conservant paramètres et images.'
+      notify(
+        isAr
+          ? 'تم تصفير الإدارة ومسح جميع البيانات التجريبية والسجلات مع الحفاظ على الإعدادات والصور.'
+          : 'Toutes les données admin ont été réinitialisées en conservant les paramètres et les images.',
+        'warning'
       );
     } catch (err) {
+      if (isUnauthorizedError(err)) {
+        handleSessionExpired();
+        return;
+      }
       console.error('Reset admin data failed:', err);
-      setFeedback(
-        lang === 'ar' ? 'تعذر تصفير معطيات الإدارة.' : 'Erreur lors de la réinitialisation.'
-      );
+      const msg = isAr ? 'تعذر تصفير معطيات الإدارة.' : 'Erreur lors de la réinitialisation.';
+      setFeedback(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -503,41 +500,40 @@ export function AdminDashboard({
 
       setSelectedCodes([]);
       const count = result.affectedCodes.length;
-      setFeedback(
+      notify(
         action === 'delete'
-          ? lang === 'ar'
+          ? isAr
             ? `تم حذف ${count} ملفاً منخرطاً دفعة واحدة بنجاح.`
             : `${count} dossier(s) supprimé(s) avec succès.`
           : action === 'approve'
-          ? lang === 'ar'
+          ? isAr
             ? `تم قبول ${count} طلباً دفعة واحدة وتحديث العداد.`
             : `${count} demande(s) approuvée(s) avec succès.`
-          : lang === 'ar'
+          : isAr
           ? `تم رفض ${count} طلباً دفعة واحدة وتحديث العداد.`
-          : `${count} demande(s) refusée(s) avec succès.`
+          : `${count} demande(s) refusée(s) avec succès.`,
+        action === 'approve' ? 'success' : 'warning'
       );
     } catch (err) {
+      if (isUnauthorizedError(err)) {
+        handleSessionExpired();
+        return;
+      }
       console.error('Batch operation failed:', err);
-      setFeedback(
-        lang === 'ar'
-          ? 'تعذر تنفيذ العملية الجماعية. يرجى المحاولة مجدداً.'
-          : 'Erreur lors de l’opération groupée.'
-      );
+      const msg = isAr
+        ? 'تعذر تنفيذ العملية الجماعية. يرجى المحاولة مجدداً.'
+        : 'Erreur lors de l’opération groupée.';
+      setFeedback(msg);
+      notify(msg, 'error');
     } finally {
       setBusy(false);
     }
   };
 
-  const stageLabel = (stageId: string) => {
-    const found = SCOUT_STAGES.find((s) => s.id === stageId);
-    if (!found) return stageId;
-    return lang === 'ar' ? found.ar : found.fr;
-  };
-
   if (!authReady && !dbAdminUser) {
     return (
       <div className="py-20 text-center text-slate-500 font-medium">
-        {lang === 'ar' ? 'جاري التحقق من الجلسة...' : 'Vérification de la session...'}
+        {isAr ? 'جاري التحقق من الجلسة...' : 'Vérification de la session...'}
       </div>
     );
   }
@@ -546,7 +542,11 @@ export function AdminDashboard({
     return (
       <AdminLoginScreen
         lang={lang}
-        onLoginSuccess={(username) => setDbAdminUser(username)}
+        initialNotice={sessionExpiredNotice}
+        onLoginSuccess={(username) => {
+          setSessionExpiredNotice(null);
+          setDbAdminUser(username);
+        }}
       />
     );
   }
@@ -554,7 +554,7 @@ export function AdminDashboard({
   if (!isAdminUser) {
     return (
       <section className="scout-section-canvas py-12 min-h-[calc(100dvh-110px)] flex items-center justify-center px-4">
-        <div className="scout-card max-w-md w-full border-red-200 p-8 text-center">
+        <div className="bg-white border border-red-200 rounded-[var(--radius-lg)] max-w-md w-full p-8 text-center">
           <XCircleIcon className="w-12 h-12 text-red-500 mx-auto mb-3" />
           <h1 className="font-[var(--font-display)] font-bold text-[19px] text-[#073B70] mb-2">
             {t.adminUnauthorized}
@@ -574,255 +574,488 @@ export function AdminDashboard({
     );
   }
 
-  const tabs: { id: AdminTab; label: string }[] = [
-    { id: 'registrations', label: `${t.adminRegistrationsTab} (${registrations.length})` },
-    { id: 'analytics', label: lang === 'ar' ? 'المبيانات والإحصائيات' : 'Graphiques & Stats' },
-    { id: 'roster', label: lang === 'ar' ? 'لائحة الترتيب (Excel/Word/CSV)' : 'Registre (Excel/Word/CSV)' },
-    { id: 'intake', label: lang === 'ar' ? 'تسهيل التسجيل والردود الجاهزة' : 'Guichet & Réponses' },
-    { id: 'stats', label: t.adminStatsTab },
-    { id: 'media', label: t.adminMediaTab },
-    { id: 'settings', label: lang === 'ar' ? 'الإعدادات والتواصل' : 'Paramètres' },
-  ];
+  const activeNavItem = ADMIN_NAV_ITEMS.find((item) => item.id === activeTab) ?? ADMIN_NAV_ITEMS[0];
+  const userLabel = dbAdminUser || user?.email || '';
+  const showSummaryBar = activeTab === 'registrations' || activeTab === 'roster' || activeTab === 'intake';
 
   return (
-    <section className="scout-section-canvas py-8 min-h-[calc(100dvh-90px)]">
-      <div className="scout-container relative z-10">
-        <div className="no-print flex flex-wrap items-center justify-between gap-4 mb-5">
-          <div>
-            <h1 className="scout-section-title">{t.adminTitle}</h1>
-            <p className="text-[13px] text-[var(--scout-text-muted)]" dir="ltr">
-              {dbAdminUser || user?.email}
+    <div className="scout-admin-workspace flex flex-1 w-full bg-[var(--scout-bg)]">
+      {/* Persistent Collapsible Desktop Sidebar */}
+      <AdminSidebar
+        lang={lang}
+        activeTab={activeTab}
+        onSelectTab={(id) => {
+          setActiveTab(id);
+          setFeedback(null);
+        }}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        userLabel={userLabel}
+        seasonYear={stats.seasonYear}
+        registrationsCount={analytics.total}
+        pendingCount={analytics.pending}
+        approvedCount={analytics.approved}
+        onSignOut={handleSignOut}
+      />
+
+      {/* Main Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Workspace Header Bar */}
+        <div className="no-print bg-white border-b border-[var(--scout-border)] px-7 py-4 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[11.5px] font-bold text-[#C4550B]">
+              {t.adminTitle} · <span className="tabular-nums">{stats.seasonYear}</span>
+            </p>
+            <h1 className="font-[var(--font-display)] font-extrabold text-[22px] text-[#073B70] leading-tight truncate">
+              {isAr ? activeNavItem.labelAr : activeNavItem.labelFr}
+            </h1>
+            <p className="text-[12.5px] text-[var(--scout-text-muted)] truncate">
+              {isAr ? activeNavItem.descAr : activeNavItem.descFr}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="min-h-[40px] inline-flex items-center gap-2 text-[12px] font-bold text-[#073B70] bg-white border border-[var(--scout-border)] px-3 rounded-lg cursor-pointer">
+
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton lang={lang} variant="compact" />
+            <label className="min-h-[38px] inline-flex items-center gap-2 text-[12px] font-bold text-[#073B70] bg-[#FAFBFD] border border-[var(--scout-border)] px-3 rounded-lg cursor-pointer whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={autoSyncCounters}
                 onChange={(e) => setAutoSyncCounters(e.target.checked)}
                 className="accent-[#F47721] w-4 h-4"
               />
-              <span>
-                {lang === 'ar' ? 'تحديث العدادات تلقائياً' : 'Auto-sync compteurs'}
-              </span>
+              <span>{isAr ? 'مزامنة العدادات' : 'Auto-sync'}</span>
             </label>
             <button
               type="button"
               disabled={busy}
               data-testid="admin-refresh-btn"
               onClick={loadAdminData}
-              className="scout-btn scout-btn-outline min-h-[40px] px-3.5 text-[12.5px]"
+              className="scout-btn scout-btn-outline min-h-[38px] px-3 text-[12.5px]"
             >
               <RotateCcwIcon className={`w-4 h-4 text-[#073B70] shrink-0 ${busy ? 'animate-spin' : ''}`} />
-              <span>{lang === 'ar' ? 'تحديث' : 'Actualiser'}</span>
+              <span>{isAr ? 'تحديث' : 'Actualiser'}</span>
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={handleSeed}
-              className="scout-btn scout-btn-outline min-h-[40px] px-3.5 text-[12.5px]"
+              className="scout-btn scout-btn-outline min-h-[38px] px-3 text-[12.5px] inline-flex"
             >
               <DatabaseIcon className="w-4 h-4 text-[#F47721] shrink-0" />
               <span>{t.seedDefaults}</span>
             </button>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="scout-btn scout-btn-navy min-h-[40px] px-3.5 text-[12.5px]"
-            >
-              <LogOutIcon className="w-4 h-4 shrink-0" />
-              <span>{t.adminSignOut}</span>
-            </button>
           </div>
         </div>
 
-        {/* Quick Top Summary Metrics Bar (omitted on analytics tab which shows full KPI cards) */}
-        {activeTab !== 'analytics' && (
-          <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-          <div className="bg-white border border-[var(--scout-border)] rounded-lg px-4 py-3 flex items-center justify-between gap-2">
-            <span className="text-[12px] font-bold text-[var(--scout-text-muted)]">
-              {lang === 'ar' ? 'الطلبات المسجلة' : 'Total demandes'}
-            </span>
-            <span className="font-[var(--font-display)] font-black text-[20px] text-[#073B70] tabular-nums">
-              {analytics.total}
-            </span>
-          </div>
-          <div className="bg-white border border-[var(--scout-border)] rounded-lg px-4 py-3 flex items-center justify-between gap-2">
-            <span className="text-[12px] font-bold text-[var(--scout-text-muted)]">
-              {lang === 'ar' ? 'مقبول' : 'Approuvés'}
-            </span>
-            <span className="font-[var(--font-display)] font-black text-[20px] text-[#16A34A] tabular-nums">
-              {analytics.approved}
-            </span>
-          </div>
-          <div className="bg-white border border-[var(--scout-border)] rounded-lg px-4 py-3 flex items-center justify-between gap-2">
-            <span className="text-[12px] font-bold text-[var(--scout-text-muted)]">
-              {lang === 'ar' ? 'قيد المراجعة' : 'En attente'}
-            </span>
-            <span className="font-[var(--font-display)] font-black text-[20px] text-[#F47721] tabular-nums">
-              {analytics.pending}
-            </span>
-          </div>
-          <div className="bg-white border border-[var(--scout-border)] rounded-lg px-4 py-3 flex items-center justify-between gap-2">
-            <span className="text-[12px] font-bold text-[var(--scout-text-muted)]">
-              {lang === 'ar' ? 'نسبة القبول' : 'Taux d’acceptation'}
-            </span>
-            <span className="font-[var(--font-display)] font-black text-[20px] text-[#073B70] tabular-nums">
-              {analytics.approvalRate}%
-            </span>
-          </div>
-          </div>
-        )}
-
-        {/* Tabs */}
-        <div className="no-print flex flex-wrap items-center gap-2 mb-6">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              data-testid={`admin-tab-${tab.id}`}
-              onClick={() => {
-                setActiveTab(tab.id);
-                setFeedback(null);
-              }}
-              className={`min-h-[40px] px-4 rounded-lg text-[13px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === tab.id
-                  ? 'bg-[#F47721] text-white shadow-xs'
-                  : 'bg-white border border-[var(--scout-border)] text-[#073B70] hover:bg-[#F7F9FC]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {feedback && (
-          <ScoutAlert
-            variant="success"
-            className="no-print mb-5"
-            onDismiss={() => setFeedback(null)}
-            dismissLabel={lang === 'ar' ? 'إغلاق التنبيه' : 'Fermer'}
-          >
-            {feedback}
-          </ScoutAlert>
-        )}
-
-        {/* Stats Tab */}
-        {activeTab === 'stats' && (
-          <form
-            onSubmit={handleSaveStats}
-            className="scout-card p-7 max-w-2xl space-y-5"
-          >
-            <h2 className="font-[var(--font-display)] font-bold text-[19px] text-[#073B70]">
-              {t.adminStatsTitle}
-            </h2>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="stat-members" className="scout-label">
-                  {t.statMembers}
-                </label>
-                <input
-                  id="stat-members"
-                  type="number"
-                  min={0}
-                  value={draftStats.membersCount}
-                  onChange={(e) => setDraftStats((s) => ({ ...s, membersCount: Number(e.target.value) }))}
-                  className="scout-input tabular-nums font-bold"
-                />
-              </div>
-              <div>
-                <label htmlFor="stat-activities" className="scout-label">
-                  {t.statActivities}
-                </label>
-                <input
-                  id="stat-activities"
-                  type="number"
-                  min={0}
-                  value={draftStats.activitiesCount}
-                  onChange={(e) => setDraftStats((s) => ({ ...s, activitiesCount: Number(e.target.value) }))}
-                  className="scout-input tabular-nums font-bold"
-                />
-              </div>
-              <div>
-                <label htmlFor="stat-camps" className="scout-label">
-                  {t.statCamps}
-                </label>
-                <input
-                  id="stat-camps"
-                  type="number"
-                  min={0}
-                  value={draftStats.campsCount}
-                  onChange={(e) => setDraftStats((s) => ({ ...s, campsCount: Number(e.target.value) }))}
-                  className="scout-input tabular-nums font-bold"
-                />
-              </div>
-              <div>
-                <label htmlFor="stat-troops" className="scout-label">
-                  {t.statTroops}
-                </label>
-                <input
-                  id="stat-troops"
-                  type="number"
-                  min={0}
-                  value={draftStats.troopsCount}
-                  onChange={(e) => setDraftStats((s) => ({ ...s, troopsCount: Number(e.target.value) }))}
-                  className="scout-input tabular-nums font-bold"
-                />
-              </div>
-              <div className="col-span-2">
-                <label htmlFor="stat-year" className="scout-label">
-                  {lang === 'ar' ? 'الموسم الكشفي' : 'Saison scoute'}
-                </label>
-                <input
-                  id="stat-year"
-                  type="text"
-                  value={draftStats.seasonYear}
-                  onChange={(e) => setDraftStats((s) => ({ ...s, seasonYear: e.target.value }))}
-                  className="scout-input tabular-nums font-bold"
-                />
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="submit"
-                disabled={busy}
-                className="scout-btn scout-btn-primary w-auto"
-              >
-                {t.saveStats}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                data-testid="admin-reset-data-btn"
-                onClick={() => setConfirmResetData(true)}
-                className="scout-btn bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 w-auto px-4"
-              >
-                <RotateCcwIcon className="w-4 h-4 shrink-0" />
-                <span>
-                  {lang === 'ar'
-                    ? 'تصفير معطيات الإدارة ومسح المنخرطين'
-                    : 'Réinitialiser stats & vider adhérents'}
+        {/* Workspace Content */}
+        <main className="flex-1 p-7 space-y-5 max-w-[1440px] w-full mx-auto">
+          {/* Quick Top Summary Metrics Bar (on membership tabs) */}
+          {showSummaryBar && (
+            <div className="no-print bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] grid grid-cols-4 divide-x divide-x-reverse divide-[var(--scout-border-subtle)] overflow-hidden">
+              <div className="px-4 py-3.5 flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-bold text-[#52657A]">
+                  {isAr ? 'الطلبات المسجلة' : 'Total demandes'}
                 </span>
-              </button>
+                <span className="font-[var(--font-display)] font-black text-[22px] text-[#073B70] tabular-nums">
+                  {analytics.total}
+                </span>
+              </div>
+              <div className="px-4 py-3.5 flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-bold text-[#52657A]">
+                  {isAr ? 'مقبول' : 'Approuvés'}
+                </span>
+                <span className="font-[var(--font-display)] font-black text-[22px] text-emerald-700 tabular-nums">
+                  {analytics.approved}
+                </span>
+              </div>
+              <div className="px-4 py-3.5 flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-bold text-[#52657A]">
+                  {isAr ? 'قيد المراجعة' : 'En attente'}
+                </span>
+                <span className="font-[var(--font-display)] font-black text-[22px] text-[#C4550B] tabular-nums">
+                  {analytics.pending}
+                </span>
+              </div>
+              <div className="px-4 py-3.5 flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-bold text-[#52657A]">
+                  {isAr ? 'نسبة القبول' : 'Taux d’acceptation'}
+                </span>
+                <span className="font-[var(--font-display)] font-black text-[22px] text-[#073B70] tabular-nums">
+                  {analytics.approvalRate}%
+                </span>
+              </div>
             </div>
-          </form>
-        )}
+          )}
 
-        {/* Registrations Tab with Search, Filters, CSV Export, Photos, WhatsApp & Print */}
-        {activeTab === 'registrations' && (
-          <div className="space-y-4">
-            <div className="scout-card p-4 flex flex-col gap-2.5">
-              <div className="flex flex-row gap-2.5">
-                <div className="relative flex-1">
+          {feedback && (
+            <ScoutAlert
+              variant="error"
+              title={isAr ? 'تنبيه إداري' : 'Erreur'}
+              className="no-print"
+              onDismiss={() => setFeedback(null)}
+              dismissLabel={isAr ? 'إغلاق التنبيه' : 'Fermer'}
+            >
+              {feedback}
+            </ScoutAlert>
+          )}
+
+          {/* 1. Registrations Tab */}
+          {activeTab === 'registrations' && (
+            <div className="space-y-4">
+              <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-4 flex flex-col gap-3">
+                <div className="flex flex-wrap gap-2.5">
+                  <div className="relative flex-1 min-w-[210px]">
+                    <SearchIcon className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={
+                        isAr
+                          ? 'ابحث بالاسم، رمز التتبع، الهاتف أو المدينة...'
+                          : 'Rechercher par nom, code, téléphone...'
+                      }
+                      className="scout-input ps-9"
+                    />
+                  </div>
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as 'all' | ApplicationStatus)}
+                    className="scout-input w-[145px] shrink-0"
+                  >
+                    <option value="all">{isAr ? 'كل الحالات' : 'Tous les statuts'}</option>
+                    <option value="pending">{t.statusPending}</option>
+                    <option value="approved">{t.statusApproved}</option>
+                    <option value="rejected">{t.statusRejected}</option>
+                  </select>
+                  <select
+                    value={troopFilter}
+                    onChange={(e) => setTroopFilter(e.target.value)}
+                    className="scout-input w-[165px] shrink-0"
+                  >
+                    <option value="all">{isAr ? 'كل الأفواج' : 'Tous les groupes'}</option>
+                    {uniqueTroops.map((tr) => (
+                      <option key={tr} value={tr}>
+                        {tr}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={stageFilter}
+                    onChange={(e) => setStageFilter(e.target.value)}
+                    className="scout-input w-[155px] shrink-0"
+                  >
+                    <option value="all">{isAr ? 'كل المراحل' : 'Toutes branches'}</option>
+                    {SCOUT_STAGES.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {isAr ? st.ar : st.fr}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    disabled={filteredRegistrations.length === 0}
+                    className="scout-btn scout-btn-navy shrink-0"
+                  >
+                    <DownloadIcon className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? 'تصدير CSV' : 'Exporter CSV'}</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--scout-border-subtle)]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {filteredRegistrations.length > 0 && (
+                      <label className="inline-flex items-center gap-2 text-[12px] font-bold text-[#073B70] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={
+                            filteredRegistrations.length > 0 &&
+                            filteredRegistrations.every((r) => selectedCodes.includes(r.trackingCode))
+                          }
+                          onChange={() =>
+                            toggleSelectAll(filteredRegistrations.map((r) => r.trackingCode))
+                          }
+                          className="accent-[#F47721] w-4 h-4 cursor-pointer"
+                        />
+                        <span>{isAr ? 'تحديد الكل' : 'Tout sélectionner'}</span>
+                      </label>
+                    )}
+                    <p className="text-[12px] text-[#52657A] font-semibold tabular-nums">
+                      {isAr
+                        ? `عرض ${filteredRegistrations.length} من أصل ${registrations.length} طلب`
+                        : `${filteredRegistrations.length} sur ${registrations.length} demande(s)`}
+                    </p>
+                  </div>
+
+                  {selectedCodes.length > 0 && (
+                    <div
+                      data-testid="admin-batch-bar"
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      <span className="text-[12px] font-extrabold text-[#C4550B] tabular-nums me-1">
+                        {isAr
+                          ? `تم تحديد ${selectedCodes.length}`
+                          : `${selectedCodes.length} sélectionné(s)`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleBatchAction('approve')}
+                        className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[34px] px-3 text-[12px]"
+                      >
+                        <CheckCircleIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'قبول المحدد' : 'Approuver'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleBatchAction('reject')}
+                        className="scout-btn bg-amber-600 hover:bg-amber-700 text-white min-h-[34px] px-3 text-[12px]"
+                      >
+                        <XCircleIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'رفض المحدد' : 'Refuser'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmBatchDelete(true)}
+                        className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[34px] px-3 text-[12px]"
+                      >
+                        <TrashIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'حذف المحدد' : 'Supprimer'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setSelectedCodes([])}
+                        className="scout-btn scout-btn-outline min-h-[34px] px-2.5 text-[12px]"
+                      >
+                        {isAr ? 'إلغاء' : 'Annuler'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {filteredRegistrations.length === 0 ? (
+                <div className="bg-white rounded-[var(--radius-lg)] border border-[var(--scout-border)] p-10 text-center text-[#52657A]">
+                  {isAr ? 'لا توجد طلبات مطابقة للبحث.' : 'Aucune demande correspondante.'}
+                </div>
+              ) : (
+                filteredRegistrations.map((reg) => {
+                  const isSelected = selectedCodes.includes(reg.trackingCode);
+                  const customOrSavedReply = (
+                    notesByCode[reg.trackingCode] ??
+                    reg.adminNote ??
+                    ''
+                  ).trim();
+                  const waText =
+                    customOrSavedReply ||
+                    (isAr
+                      ? `السلام عليكم ${reg.fullName}، بخصوص طلب انخراطكم بمنظمة الكشاف الوطني — مندوبية جمعة سحيم (${reg.trackingCode})، حالة ملفكم هي: ${
+                          reg.status === 'approved'
+                            ? 'مقبول'
+                            : reg.status === 'rejected'
+                            ? 'مرفوض'
+                            : 'قيد المراجعة'
+                        }.`
+                      : `Bonjour ${reg.fullName}, concernant votre inscription OSN Jemaat Shaim (${reg.trackingCode}).`);
+                  return (
+                    <div
+                      key={reg.trackingCode}
+                      className={`bg-white border rounded-[var(--radius-lg)] p-5 flex flex-col gap-3 transition-colors ${
+                        isSelected ? 'border-[#F47721] bg-[#FFFDFB]' : 'border-[var(--scout-border)]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <input
+                            type="checkbox"
+                            aria-label={`${isAr ? 'تحديد' : 'Sélectionner'} ${reg.fullName}`}
+                            checked={isSelected}
+                            onChange={() => toggleSelectCode(reg.trackingCode)}
+                            className="accent-[#F47721] w-4 h-4 mt-2 shrink-0 cursor-pointer"
+                          />
+                          <div className="w-14 h-16 rounded-lg bg-[#F3F6FA] border border-[var(--scout-border)] overflow-hidden flex items-center justify-center shrink-0">
+                            {reg.photoDataUrl ? (
+                              <img
+                                src={reg.photoDataUrl}
+                                alt={reg.fullName}
+                                loading="lazy"
+                                decoding="async"
+                                className="w-full h-full object-cover object-top"
+                              />
+                            ) : (
+                              <UserIcon className="w-5 h-5 text-slate-400" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1 text-start">
+                            <p className="font-[var(--font-mono)] text-[12px] text-[#52657A] font-bold">
+                              <span dir="ltr" className="inline-block">
+                                {reg.trackingCode}
+                              </span>
+                            </p>
+                            <h3 className="font-[var(--font-display)] font-bold text-[17px] text-[#073B70] leading-snug">
+                              {reg.fullName}
+                            </h3>
+                            <div className="flex flex-wrap items-center gap-2 mt-1">
+                              <AdminStageBadge stage={reg.stage} lang={lang} showAge />
+                              <span className="text-[12.5px] font-semibold text-[#52657A]">
+                                {reg.troop} · {reg.city}
+                              </span>
+                            </div>
+                            <p className="text-[12px] text-[#64748B] mt-0.5 break-all">
+                              <span dir="ltr" className="inline-block">
+                                {reg.phone} · {reg.email}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-[12px] font-bold ${
+                              reg.status === 'approved'
+                                ? 'text-emerald-700'
+                                : reg.status === 'rejected'
+                                ? 'text-red-700'
+                                : 'text-[#C4550B]'
+                            }`}
+                          >
+                            {reg.status === 'approved'
+                              ? t.statusApproved
+                              : reg.status === 'rejected'
+                              ? t.statusRejected
+                              : t.statusPending}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewReceipt(reg)}
+                            title={isAr ? 'طباعة الوصل' : 'Imprimer reçu'}
+                            aria-label={isAr ? 'طباعة الوصل' : 'Imprimer reçu'}
+                            className="w-9 h-9 rounded-lg bg-[#F3F6FA] border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <PrinterIcon className="w-4 h-4" />
+                          </button>
+                          <a
+                            href={buildWhatsAppUrl(reg.whatsapp || reg.phone, waText)}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="WhatsApp"
+                            aria-label="WhatsApp"
+                            className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 flex items-center justify-center transition-colors"
+                          >
+                            <WhatsAppIcon className="w-4 h-4" />
+                          </a>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            data-testid={`delete-member-${reg.trackingCode}`}
+                            onClick={() => setConfirmDeleteMember(reg)}
+                            title={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
+                            aria-label={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
+                            className="w-9 h-9 rounded-lg bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <TrashIcon className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-[var(--scout-border-subtle)]">
+                        <select
+                          aria-label={isAr ? 'إدراج رسالة جاهزة' : 'Insérer un modèle'}
+                          value=""
+                          onChange={(e) => {
+                            const tpl = OSN_REPLY_TEMPLATES.find((item) => item.id === e.target.value);
+                            if (tpl) {
+                              const rendered = renderReplyTemplate(tpl, reg, lang);
+                              setNotesByCode((prev) => ({ ...prev, [reg.trackingCode]: rendered }));
+                            }
+                          }}
+                          className="scout-input w-auto min-w-[180px] text-[12.5px] font-bold text-[#073B70]"
+                        >
+                          <option value="">
+                            {isAr ? 'اختر رداً جاهزاً...' : 'Réponse prête...'}
+                          </option>
+                          {OSN_REPLY_TEMPLATES.map((tpl) => (
+                            <option key={tpl.id} value={tpl.id}>
+                              {isAr ? tpl.titleAr : tpl.titleFr}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          placeholder={t.adminNoteLabel}
+                          value={notesByCode[reg.trackingCode] ?? reg.adminNote ?? ''}
+                          onChange={(e) =>
+                            setNotesByCode((prev) => ({ ...prev, [reg.trackingCode]: e.target.value }))
+                          }
+                          className="scout-input flex-1 min-w-[200px]"
+                        />
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleUpdateStatus(reg, 'approved')}
+                            className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[40px] px-4 text-[13px]"
+                          >
+                            <CheckCircleIcon className="w-4 h-4 shrink-0" />
+                            <span>{t.statusApproved}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleUpdateStatus(reg, 'rejected')}
+                            className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[40px] px-4 text-[13px]"
+                          >
+                            <XCircleIcon className="w-4 h-4 shrink-0" />
+                            <span>{t.statusRejected}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* 2. Intake / Direct Registration Tab */}
+          {activeTab === 'intake' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminIntakeTools
+                lang={lang}
+                registrations={registrations}
+                onRecordAdded={loadAdminData}
+                onRecordUpdated={(trackingCode, nextStatus, note) => {
+                  setRegistrations((prev) =>
+                    prev.map((r) =>
+                      r.trackingCode === trackingCode
+                        ? { ...r, status: nextStatus, adminNote: note }
+                        : r
+                    )
+                  );
+                }}
+                onPreviewForm={setPreviewReceipt}
+              />
+            </Suspense>
+          )}
+
+          {/* 3. Roster & Lists Tab */}
+          {activeTab === 'roster' && (
+            <div className="space-y-4">
+              <div className="no-print bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-4 flex flex-wrap items-center gap-2.5">
+                <div className="relative flex-1 min-w-[200px]">
                   <SearchIcon className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={
-                      lang === 'ar'
-                        ? 'ابحث بالاسم، رمز التتبع، الهاتف أو المدينة...'
-                        : 'Rechercher par nom, code, téléphone...'
+                      isAr
+                        ? 'تصفية اللائحة بالاسم، الرمز أو الهاتف...'
+                        : 'Filtrer le registre...'
                     }
                     className="scout-input ps-9"
                   />
@@ -830,9 +1063,9 @@ export function AdminDashboard({
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as 'all' | ApplicationStatus)}
-                  className="scout-input w-[155px] shrink-0"
+                  className="scout-input w-[145px] shrink-0"
                 >
-                  <option value="all">{lang === 'ar' ? 'كل الحالات' : 'Tous les statuts'}</option>
+                  <option value="all">{isAr ? 'كل الحالات' : 'Tous les statuts'}</option>
                   <option value="pending">{t.statusPending}</option>
                   <option value="approved">{t.statusApproved}</option>
                   <option value="rejected">{t.statusRejected}</option>
@@ -840,9 +1073,9 @@ export function AdminDashboard({
                 <select
                   value={troopFilter}
                   onChange={(e) => setTroopFilter(e.target.value)}
-                  className="scout-input w-[175px] shrink-0"
+                  className="scout-input w-[165px] shrink-0"
                 >
-                  <option value="all">{lang === 'ar' ? 'كل الأفواج' : 'Tous les groupes'}</option>
+                  <option value="all">{isAr ? 'كل الأفواج' : 'Tous les groupes'}</option>
                   {uniqueTroops.map((tr) => (
                     <option key={tr} value={tr}>
                       {tr}
@@ -852,60 +1085,24 @@ export function AdminDashboard({
                 <select
                   value={stageFilter}
                   onChange={(e) => setStageFilter(e.target.value)}
-                  className="scout-input w-[165px] shrink-0"
+                  className="scout-input w-[155px] shrink-0"
                 >
-                  <option value="all">{lang === 'ar' ? 'كل المراحل' : 'Toutes branches'}</option>
+                  <option value="all">{isAr ? 'كل المراحل' : 'Toutes branches'}</option>
                   {SCOUT_STAGES.map((st) => (
                     <option key={st.id} value={st.id}>
-                      {lang === 'ar' ? st.ar : st.fr}
+                      {isAr ? st.ar : st.fr}
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  disabled={filteredRegistrations.length === 0}
-                  className="scout-btn scout-btn-navy shrink-0"
-                >
-                  <DownloadIcon className="w-4 h-4 shrink-0" />
-                  <span>{lang === 'ar' ? 'تصدير CSV' : 'Exporter CSV'}</span>
-                </button>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--scout-border-subtle)]">
-                <div className="flex flex-wrap items-center gap-3">
-                  {filteredRegistrations.length > 0 && (
-                    <label className="inline-flex items-center gap-2 text-[12px] font-bold text-[#073B70] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={
-                          filteredRegistrations.length > 0 &&
-                          filteredRegistrations.every((r) => selectedCodes.includes(r.trackingCode))
-                        }
-                        onChange={() =>
-                          toggleSelectAll(filteredRegistrations.map((r) => r.trackingCode))
-                        }
-                        className="accent-[#F47721] w-4 h-4 cursor-pointer"
-                      />
-                      <span>{lang === 'ar' ? 'تحديد الكل' : 'Tout sélectionner'}</span>
-                    </label>
-                  )}
-                  <p className="text-[12px] text-slate-500 font-semibold tabular-nums">
-                    {lang === 'ar'
-                      ? `عرض ${filteredRegistrations.length} من أصل ${registrations.length} طلب`
-                      : `${filteredRegistrations.length} sur ${registrations.length} demande(s)`}
-                  </p>
-                </div>
-
-                {selectedCodes.length > 0 && (
-                  <div
-                    data-testid="admin-batch-bar"
-                    className="flex flex-wrap items-center gap-2"
-                  >
-                    <span className="text-[12px] font-extrabold text-[#C4550B] bg-[#FFF3E9] border border-[#F9C69D] rounded-md px-2.5 py-1 tabular-nums">
-                      {lang === 'ar'
-                        ? `تم تحديد ${selectedCodes.length}`
-                        : `${selectedCodes.length} sélectionné(s)`}
-                    </span>
+              {selectedCodes.length > 0 && (
+                <div className="no-print bg-[#FFFDFB] border border-[#F9C69D] rounded-[var(--radius-lg)] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-extrabold text-[#C4550B] tabular-nums">
+                    {isAr
+                      ? `تم تحديد ${selectedCodes.length} منخرطاً لإجراء جماعي`
+                      : `${selectedCodes.length} adhérent(s) sélectionné(s)`}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       disabled={busy}
@@ -913,7 +1110,7 @@ export function AdminDashboard({
                       className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[34px] px-3 text-[12px]"
                     >
                       <CheckCircleIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{lang === 'ar' ? 'قبول المحدد' : 'Approuver'}</span>
+                      <span>{isAr ? 'قبول المحدد' : 'Approuver'}</span>
                     </button>
                     <button
                       type="button"
@@ -922,7 +1119,7 @@ export function AdminDashboard({
                       className="scout-btn bg-amber-600 hover:bg-amber-700 text-white min-h-[34px] px-3 text-[12px]"
                     >
                       <XCircleIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{lang === 'ar' ? 'رفض المحدد' : 'Refuser'}</span>
+                      <span>{isAr ? 'رفض المحدد' : 'Refuser'}</span>
                     </button>
                     <button
                       type="button"
@@ -931,7 +1128,7 @@ export function AdminDashboard({
                       className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[34px] px-3 text-[12px]"
                     >
                       <TrashIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{lang === 'ar' ? 'حذف المحدد' : 'Supprimer'}</span>
+                      <span>{isAr ? 'حذف المحدد' : 'Supprimer'}</span>
                     </button>
                     <button
                       type="button"
@@ -939,618 +1136,154 @@ export function AdminDashboard({
                       onClick={() => setSelectedCodes([])}
                       className="scout-btn scout-btn-outline min-h-[34px] px-2.5 text-[12px]"
                     >
-                      {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+                      {isAr ? 'إلغاء' : 'Annuler'}
                     </button>
                   </div>
-                )}
-              </div>
-            </div>
-
-            {filteredRegistrations.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500">
-                {lang === 'ar' ? 'لا توجد طلبات مطابقة للبحث.' : 'Aucune demande correspondante.'}
-              </div>
-            ) : (
-              filteredRegistrations.map((reg) => {
-                const isSelected = selectedCodes.includes(reg.trackingCode);
-                const customOrSavedReply = (
-                  notesByCode[reg.trackingCode] ??
-                  reg.adminNote ??
-                  ''
-                ).trim();
-                const waText =
-                  customOrSavedReply ||
-                  (lang === 'ar'
-                    ? `السلام عليكم ${reg.fullName}، بخصوص طلب انخراطكم بمنظمة الكشاف الوطني — مندوبية جمعة سحيم (${reg.trackingCode})، حالة ملفكم هي: ${
-                        reg.status === 'approved'
-                          ? 'مقبول'
-                          : reg.status === 'rejected'
-                          ? 'مرفوض'
-                          : 'قيد المراجعة'
-                      }.`
-                    : `Bonjour ${reg.fullName}, concernant votre inscription OSN Jemaat Shaim (${reg.trackingCode}).`);
-                return (
-                  <div
-                    key={reg.trackingCode}
-                    className={`scout-card p-5 flex flex-col gap-3 transition-colors ${
-                      isSelected ? 'border-[#F47721] bg-[#FFFDFB]' : ''
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <input
-                          type="checkbox"
-                          aria-label={`${lang === 'ar' ? 'تحديد' : 'Sélectionner'} ${reg.fullName}`}
-                          checked={isSelected}
-                          onChange={() => toggleSelectCode(reg.trackingCode)}
-                          className="accent-[#F47721] w-4 h-4 mt-2 shrink-0 cursor-pointer"
-                        />
-                        <div className="w-14 h-16 rounded-lg bg-[#F3F6FA] border border-[var(--scout-border)] overflow-hidden flex items-center justify-center shrink-0">
-                          {reg.photoDataUrl ? (
-                            <img
-                              src={reg.photoDataUrl}
-                              alt={reg.fullName}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover object-top"
-                            />
-                          ) : (
-                            <UserIcon className="w-5 h-5 text-slate-400" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1 text-start">
-                          <p className="font-[var(--font-mono)] text-[12px] text-[var(--scout-text-muted)] font-bold">
-                            <span dir="ltr" className="inline-block">
-                              {reg.trackingCode}
-                            </span>
-                          </p>
-                          <h3 className="font-[var(--font-display)] font-bold text-[17px] text-[#073B70] leading-snug">
-                            {reg.fullName}
-                          </h3>
-                          <p className="text-[13px] text-[var(--scout-text-muted)]">
-                            {reg.troop} | {stageLabel(reg.stage)} | {reg.city}
-                          </p>
-                          <p className="text-[12px] text-slate-500 mt-0.5 break-all">
-                            <span dir="ltr" className="inline-block">
-                              {reg.phone} | {reg.email}
-                            </span>
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`text-[12px] font-bold px-2.5 py-1 rounded-md border ${
-                            reg.status === 'approved'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : reg.status === 'rejected'
-                              ? 'bg-red-50 text-red-700 border-red-200'
-                              : 'bg-amber-50 text-amber-800 border-amber-200'
-                          }`}
-                        >
-                          {reg.status === 'approved'
-                            ? t.statusApproved
-                            : reg.status === 'rejected'
-                            ? t.statusRejected
-                            : t.statusPending}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewReceipt(reg)}
-                          title={lang === 'ar' ? 'طباعة الوصل' : 'Imprimer reçu'}
-                          aria-label={lang === 'ar' ? 'طباعة الوصل' : 'Imprimer reçu'}
-                          className="w-9 h-9 rounded-lg bg-[#F3F6FA] border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center transition-colors cursor-pointer"
-                        >
-                          <PrinterIcon className="w-4 h-4" />
-                        </button>
-                        <a
-                          href={buildWhatsAppUrl(reg.whatsapp || reg.phone, waText)}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="WhatsApp"
-                          aria-label="WhatsApp"
-                          className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 flex items-center justify-center transition-colors"
-                        >
-                          <WhatsAppIcon className="w-4 h-4" />
-                        </a>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          data-testid={`delete-member-${reg.trackingCode}`}
-                          onClick={() => setConfirmDeleteMember(reg)}
-                          title={lang === 'ar' ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
-                          aria-label={lang === 'ar' ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
-                          className="w-9 h-9 rounded-lg bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer"
-                        >
-                          <TrashIcon className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-[var(--scout-border-subtle)]">
-                      <select
-                        aria-label={lang === 'ar' ? 'إدراج رسالة جاهزة' : 'Insérer un modèle'}
-                        value=""
-                        onChange={(e) => {
-                          const tpl = OSN_REPLY_TEMPLATES.find((item) => item.id === e.target.value);
-                          if (tpl) {
-                            const rendered = renderReplyTemplate(tpl, reg, lang);
-                            setNotesByCode((prev) => ({ ...prev, [reg.trackingCode]: rendered }));
-                          }
-                        }}
-                        className="scout-input w-auto min-w-[180px] text-[12.5px] font-bold text-[#073B70]"
-                      >
-                        <option value="">
-                          {lang === 'ar' ? 'اختر رداً جاهزاً...' : 'Réponse prête...'}
-                        </option>
-                        {OSN_REPLY_TEMPLATES.map((tpl) => (
-                          <option key={tpl.id} value={tpl.id}>
-                            {lang === 'ar' ? tpl.titleAr : tpl.titleFr}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        placeholder={t.adminNoteLabel}
-                        value={notesByCode[reg.trackingCode] ?? reg.adminNote ?? ''}
-                        onChange={(e) =>
-                          setNotesByCode((prev) => ({ ...prev, [reg.trackingCode]: e.target.value }))
-                        }
-                        className="scout-input flex-1 min-w-[200px]"
-                      />
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleUpdateStatus(reg, 'approved')}
-                          className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[42px] px-4 text-[13px]"
-                        >
-                          <CheckCircleIcon className="w-4 h-4 shrink-0" />
-                          <span>{t.statusApproved}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleUpdateStatus(reg, 'rejected')}
-                          className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[42px] px-4 text-[13px]"
-                        >
-                          <XCircleIcon className="w-4 h-4 shrink-0" />
-                          <span>{t.statusRejected}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
-
-        {/* Analytics Charts Tab (Donut & Column Charts) */}
-        {activeTab === 'analytics' && (
-          <Suspense fallback={<AdminTabFallback lang={lang} />}>
-            <AdminChartsSection lang={lang} analytics={analytics} />
-          </Suspense>
-        )}
-
-        {/* Excel / Word / CSV Ranked Roster Tab */}
-        {activeTab === 'roster' && (
-          <div className="space-y-4">
-            <div className="no-print scout-card p-4 flex flex-wrap items-center gap-2.5">
-              <div className="relative flex-1 min-w-[200px]">
-                <SearchIcon className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={
-                    lang === 'ar'
-                      ? 'تصفية اللائحة بالاسم، الرمز أو الهاتف...'
-                      : 'Filtrer le registre...'
-                  }
-                  className="scout-input ps-9"
-                />
-              </div>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as 'all' | ApplicationStatus)}
-                className="scout-input w-[155px] shrink-0"
-              >
-                <option value="all">{lang === 'ar' ? 'كل الحالات' : 'Tous les statuts'}</option>
-                <option value="pending">{t.statusPending}</option>
-                <option value="approved">{t.statusApproved}</option>
-                <option value="rejected">{t.statusRejected}</option>
-              </select>
-              <select
-                value={troopFilter}
-                onChange={(e) => setTroopFilter(e.target.value)}
-                className="scout-input w-[175px] shrink-0"
-              >
-                <option value="all">{lang === 'ar' ? 'كل الأفواج' : 'Tous les groupes'}</option>
-                {uniqueTroops.map((tr) => (
-                  <option key={tr} value={tr}>
-                    {tr}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={stageFilter}
-                onChange={(e) => setStageFilter(e.target.value)}
-                className="scout-input w-[165px] shrink-0"
-              >
-                <option value="all">{lang === 'ar' ? 'كل المراحل' : 'Toutes branches'}</option>
-                {SCOUT_STAGES.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {lang === 'ar' ? st.ar : st.fr}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {selectedCodes.length > 0 && (
-              <div className="no-print scout-card px-4 py-3 flex flex-wrap items-center justify-between gap-2 bg-[#FFFDFB] border-[#F9C69D]">
-                <span className="text-[12.5px] font-extrabold text-[#C4550B] tabular-nums">
-                  {lang === 'ar'
-                    ? `تم تحديد ${selectedCodes.length} منخرطاً لإجراء جماعي`
-                    : `${selectedCodes.length} adhérent(s) sélectionné(s)`}
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleBatchAction('approve')}
-                    className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[34px] px-3 text-[12px]"
-                  >
-                    <CheckCircleIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'ar' ? 'قبول المحدد' : 'Approuver'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleBatchAction('reject')}
-                    className="scout-btn bg-amber-600 hover:bg-amber-700 text-white min-h-[34px] px-3 text-[12px]"
-                  >
-                    <XCircleIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'ar' ? 'رفض المحدد' : 'Refuser'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setConfirmBatchDelete(true)}
-                    className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[34px] px-3 text-[12px]"
-                  >
-                    <TrashIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{lang === 'ar' ? 'حذف المحدد' : 'Supprimer'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setSelectedCodes([])}
-                    className="scout-btn scout-btn-outline min-h-[34px] px-2.5 text-[12px]"
-                  >
-                    {lang === 'ar' ? 'إلغاء' : 'Annuler'}
-                  </button>
                 </div>
-              </div>
-            )}
-            <Suspense fallback={<AdminTabFallback lang={lang} />}>
-              <AdminRosterTable
-                lang={lang}
-                records={filteredRegistrations}
-                seasonYear={stats.seasonYear}
-                onPreviewForm={setPreviewReceipt}
-                onQuickStatus={handleUpdateStatus}
-                onDeleteMember={setConfirmDeleteMember}
-                selectedCodes={selectedCodes}
-                onToggleSelectCode={toggleSelectCode}
-                onToggleSelectAll={toggleSelectAll}
-                busy={busy}
-              />
-            </Suspense>
-          </div>
-        )}
-
-        {/* Registration Assistance & Ready-Made Official Scout Responses Tab */}
-        {activeTab === 'intake' && (
-          <Suspense fallback={<AdminTabFallback lang={lang} />}>
-            <AdminIntakeTools
-              lang={lang}
-              registrations={registrations}
-              onRecordAdded={loadAdminData}
-              onRecordUpdated={(trackingCode, nextStatus, note) => {
-                setRegistrations((prev) =>
-                  prev.map((r) =>
-                    r.trackingCode === trackingCode
-                      ? { ...r, status: nextStatus, adminNote: note }
-                      : r
-                  )
-                );
-              }}
-              onPreviewForm={setPreviewReceipt}
-            />
-          </Suspense>
-        )}
-
-        {/* Media / Hero Background Image Tab */}
-        {activeTab === 'media' && (
-          <Suspense fallback={<AdminTabFallback lang={lang} />}>
-            <AdminMediaTab
-              lang={lang}
-              siteImages={siteImages}
-              onSiteImagesUpdated={onSiteImagesUpdated}
-            />
-          </Suspense>
-        )}
-
-        {/* Editable Delegation Settings Tab */}
-        {activeTab === 'settings' && (
-          <div className="space-y-5">
-            <form
-              onSubmit={handleSaveSettings}
-              className="scout-card p-7 max-w-2xl space-y-4"
-            >
-            <h2 className="font-[var(--font-display)] font-bold text-[19px] text-[#073B70] flex items-center gap-2">
-              <SettingsIcon className="w-5 h-5 text-[#F47721] shrink-0" />
-              <span>
-                {lang === 'ar'
-                  ? 'بيانات التواصل وروابط الشبكات الاجتماعية'
-                  : 'Coordonnées et réseaux sociaux'}
-              </span>
-            </h2>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="set-phone" className="scout-label">
-                  {t.labelPhone}
-                </label>
-                <input
-                  id="set-phone"
-                  type="text"
-                  dir="ltr"
-                  value={draftSettings.phone}
-                  onChange={(e) => setDraftSettings((s) => ({ ...s, phone: e.target.value }))}
-                  className="scout-input"
-                />
-              </div>
-              <div>
-                <label htmlFor="set-wa" className="scout-label">
-                  {t.labelWhatsapp}
-                </label>
-                <input
-                  id="set-wa"
-                  type="text"
-                  dir="ltr"
-                  value={draftSettings.whatsapp}
-                  onChange={(e) => setDraftSettings((s) => ({ ...s, whatsapp: e.target.value }))}
-                  className="scout-input"
-                />
-              </div>
-              <div className="col-span-2">
-                <label htmlFor="set-email" className="scout-label">
-                  {t.labelEmail}
-                </label>
-                <input
-                  id="set-email"
-                  type="email"
-                  dir="ltr"
-                  value={draftSettings.email}
-                  onChange={(e) => setDraftSettings((s) => ({ ...s, email: e.target.value }))}
-                  className="scout-input"
-                />
-              </div>
-              <div>
-                <label htmlFor="set-fb" className="scout-label">
-                  Facebook URL
-                </label>
-                <input
-                  id="set-fb"
-                  type="url"
-                  dir="ltr"
-                  value={draftSettings.facebookUrl}
-                  onChange={(e) => setDraftSettings((s) => ({ ...s, facebookUrl: e.target.value }))}
-                  className="scout-input"
-                />
-              </div>
-              <div>
-                <label htmlFor="set-ig" className="scout-label">
-                  Instagram URL
-                </label>
-                <input
-                  id="set-ig"
-                  type="url"
-                  dir="ltr"
-                  value={draftSettings.instagramUrl}
-                  onChange={(e) => setDraftSettings((s) => ({ ...s, instagramUrl: e.target.value }))}
-                  className="scout-input"
-                />
-              </div>
-              <div className="col-span-2">
-                <label htmlFor="set-addr-ar" className="scout-label">
-                  {lang === 'ar' ? 'العنوان بالعربية' : 'Adresse (Arabe)'}
-                </label>
-                <input
-                  id="set-addr-ar"
-                  type="text"
-                  value={draftSettings.addressAr}
-                  onChange={(e) => setDraftSettings((s) => ({ ...s, addressAr: e.target.value }))}
-                  className="scout-input"
-                />
-              </div>
-              <div className="col-span-2">
-                <label htmlFor="set-addr-fr" className="scout-label">
-                  {lang === 'ar' ? 'العنوان بالفرنسية' : 'Adresse (Français)'}
-                </label>
-                <input
-                  id="set-addr-fr"
-                  type="text"
-                  dir="ltr"
-                  value={draftSettings.addressFr}
-                  onChange={(e) => setDraftSettings((s) => ({ ...s, addressFr: e.target.value }))}
-                  className="scout-input"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={busy}
-              className="scout-btn scout-btn-primary w-auto"
-            >
-              {lang === 'ar' ? 'حفظ الإعدادات' : 'Enregistrer'}
-            </button>
-          </form>
-
-          {dbAdminUser && (
-            <form
-              onSubmit={handleChangePassword}
-              className="scout-card p-7 max-w-2xl space-y-4"
-            >
-              <h2 className="font-[var(--font-display)] font-bold text-[18px] text-[#073B70]">
-                {lang === 'ar' ? 'تغيير كلمة مرور الإدارة' : 'Changer le mot de passe admin'}
-              </h2>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="pwd-current" className="scout-label">
-                    {lang === 'ar' ? 'كلمة المرور الحالية' : 'Mot de passe actuel'}
-                  </label>
-                  <input
-                    id="pwd-current"
-                    type="password"
-                    dir="ltr"
-                    value={currentPwd}
-                    onChange={(e) => setCurrentPwd(e.target.value)}
-                    className="scout-input"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="pwd-new" className="scout-label">
-                    {lang === 'ar' ? 'كلمة المرور الجديدة' : 'Nouveau mot de passe'}
-                  </label>
-                  <input
-                    id="pwd-new"
-                    type="password"
-                    dir="ltr"
-                    value={newPwd}
-                    onChange={(e) => setNewPwd(e.target.value)}
-                    className="scout-input"
-                  />
-                </div>
-              </div>
-              {pwdFeedback && (
-                <ScoutAlert
-                  variant={pwdFeedback.type === 'ok' ? 'success' : 'error'}
-                  onDismiss={() => setPwdFeedback(null)}
-                  dismissLabel={lang === 'ar' ? 'إغلاق التنبيه' : 'Fermer'}
-                >
-                  {pwdFeedback.text}
-                </ScoutAlert>
               )}
-              <button
-                type="submit"
-                disabled={busy}
-                className="scout-btn scout-btn-navy w-auto"
-              >
-                {lang === 'ar' ? 'تحديث كلمة المرور' : 'Mettre à jour'}
-              </button>
-            </form>
+              <Suspense fallback={<AdminTabFallback lang={lang} />}>
+                <AdminRosterTable
+                  lang={lang}
+                  records={filteredRegistrations}
+                  seasonYear={stats.seasonYear}
+                  onPreviewForm={setPreviewReceipt}
+                  onQuickStatus={handleUpdateStatus}
+                  onDeleteMember={setConfirmDeleteMember}
+                  selectedCodes={selectedCodes}
+                  onToggleSelectCode={toggleSelectCode}
+                  onToggleSelectAll={toggleSelectAll}
+                  busy={busy}
+                />
+              </Suspense>
+            </div>
           )}
 
-          {/* Visitor Opinions Moderation Card */}
-          <div className="scout-card p-7 max-w-2xl space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-[var(--font-display)] font-bold text-[18px] text-[#073B70] flex items-center gap-2">
-                <StarIcon className="w-5 h-5 text-[#F47721] shrink-0" />
-                <span>
-                  {lang === 'ar'
-                    ? `آراء وتقييمات الزوار (${opinionsSummary.totalCount})`
-                    : `Avis des visiteurs (${opinionsSummary.totalCount})`}
-                </span>
-              </h2>
-              {opinionsSummary.totalCount > 0 && (
-                <span className="text-[12.5px] font-extrabold text-[#C4550B] tabular-nums">
-                  {opinionsSummary.averageRating.toFixed(1)} / 5 ★
-                </span>
-              )}
-            </div>
+          {/* 3b. Planned Activities, Trainings, Tech Sheets & Authority Notices Tab */}
+          {activeTab === 'activities' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminActivitiesTab lang={lang} seasonYear={stats.seasonYear} />
+            </Suspense>
+          )}
 
-            {opinionsSummary.opinions.length === 0 ? (
-              <p className="text-[13px] text-[var(--scout-text-muted)]">
-                {lang === 'ar'
-                  ? 'لا توجد آراء مضافة حالياً.'
-                  : 'Aucun avis enregistré pour le moment.'}
-              </p>
-            ) : (
-              <div className="space-y-2.5 max-h-[300px] overflow-y-auto">
-                {opinionsSummary.opinions.map((op) => (
-                  <div
-                    key={op.id}
-                    className="rounded-lg border border-[var(--scout-border)] bg-[#FAFBFD] p-3 flex items-start justify-between gap-3"
-                  >
-                    <div className="min-w-0 text-start space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-[13px] text-[#073B70]">{op.authorName}</span>
-                        <span className="text-[11px] font-extrabold text-[#F47721] tabular-nums">
-                          {op.rating}/5 ★
-                        </span>
-                      </div>
-                      <p className="text-[12.5px] text-[#243B53] leading-snug">{op.comment}</p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await deleteAdminOpinion(op.id);
-                          const refreshed = await fetchPublicOpinions();
-                          onOpinionsUpdated(refreshed);
-                          setFeedback(
-                            lang === 'ar' ? 'تم حذف الرأي بنجاح.' : 'Avis supprimé.'
-                          );
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                      title={lang === 'ar' ? 'حذف الرأي' : 'Supprimer'}
-                      aria-label={lang === 'ar' ? 'حذف الرأي' : 'Supprimer'}
-                      className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center shrink-0 cursor-pointer"
-                    >
-                      <TrashIcon className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          </div>
-        )}
+          {/* 3c. Public Our Activities & Photo Gallery Tab */}
+          {activeTab === 'activities-gallery' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminGalleryTab
+                lang={lang}
+                activities={portalActivities}
+                onActivitiesChanged={onPortalActivitiesUpdated}
+                onNotify={notify}
+              />
+            </Suspense>
+          )}
+
+          {/* 3d. Public News & Announcements Tab */}
+          {activeTab === 'news' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminNewsTab
+                lang={lang}
+                newsItems={portalNews}
+                seasonYear={stats.seasonYear}
+                onNewsChanged={(next) => onPortalNewsUpdated(next.filter((n) => n.isPublished))}
+                onNotify={notify}
+              />
+            </Suspense>
+          )}
+
+          {/* 4. Camps, Trips & Activities Tab */}
+          {activeTab === 'camps' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminCampsTab lang={lang} registrations={registrations} />
+            </Suspense>
+          )}
+
+          {/* 5. Attendance Tab */}
+          {activeTab === 'attendance' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminAttendanceTab lang={lang} registrations={registrations} />
+            </Suspense>
+          )}
+
+          {/* 6. Financial & Literary Reports Tab */}
+          {activeTab === 'reports' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminReportsTab lang={lang} stats={stats} registrations={registrations} />
+            </Suspense>
+          )}
+
+          {/* 7. Executive Board Tab */}
+          {activeTab === 'board' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminBoardTab lang={lang} />
+            </Suspense>
+          )}
+
+          {/* 7b. Partner Companies & Sponsors Tab */}
+          {activeTab === 'partners' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminPartnersTab lang={lang} seasonYear={stats.seasonYear} />
+            </Suspense>
+          )}
+
+          {/* 8. Analytics Charts Tab */}
+          {activeTab === 'analytics' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminChartsSection lang={lang} analytics={analytics} />
+            </Suspense>
+          )}
+
+          {/* 9. Centralized Settings Tab (contact, stats/reset, media, security, opinions) */}
+          {activeTab === 'settings' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminSettingsTab
+                lang={lang}
+                stats={stats}
+                settings={settings}
+                siteImages={siteImages}
+                opinionsSummary={opinionsSummary}
+                dbAdminUser={dbAdminUser}
+                onStatsUpdated={onStatsUpdated}
+                onSettingsUpdated={onSettingsUpdated}
+                onSiteImagesUpdated={onSiteImagesUpdated}
+                onOpinionsUpdated={onOpinionsUpdated}
+                onRequestResetData={() => setConfirmResetData(true)}
+              />
+            </Suspense>
+          )}
+        </main>
       </div>
 
-      {/* Receipt Print Modal (outside z-10 container so it sits cleanly above the sticky header) */}
-      {previewReceipt && (
-        <div
-          className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-5 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lang === 'ar' ? 'معاينة الاستمارة الإلكترونية للانخراط' : 'Aperçu du formulaire électronique d’adhésion'}
-        >
-          <div className="relative bg-[#F3F6FA] rounded-2xl max-w-3xl w-full shadow-2xl max-h-[92dvh] overflow-y-auto border border-[var(--scout-border)]">
-            <div className="no-print sticky top-0 z-20 flex items-center justify-between gap-3 px-6 py-3 bg-white/95 backdrop-blur-xs border-b border-[var(--scout-border-subtle)] rounded-t-2xl">
-              <p className="font-[var(--font-display)] font-bold text-[14.5px] text-[#073B70] truncate">
-                {lang === 'ar'
+      {/* Receipt Print Modal */}
+      {previewReceipt &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[90] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5 overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isAr ? 'معاينة الاستمارة الإلكترونية للانخراط' : 'Aperçu du formulaire électronique d’adhésion'}
+          >
+          <div className="relative bg-[#F3F6FA] rounded-2xl max-w-3xl w-full min-w-0 shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden border border-[var(--scout-border)]">
+            <div className="no-print shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-white border-b border-[var(--scout-border-subtle)]">
+              <p className="font-[var(--font-display)] font-bold text-[14.5px] text-[#073B70] truncate min-w-0 flex-1">
+                {isAr
                   ? 'معاينة الاستمارة الإلكترونية للانخراط'
                   : 'Aperçu du formulaire électronique d’adhésion'}
               </p>
               <button
                 type="button"
-                aria-label={lang === 'ar' ? 'إغلاق المعاينة' : 'Fermer l’aperçu'}
+                aria-label={isAr ? 'إغلاق المعاينة' : 'Fermer l’aperçu'}
                 onClick={() => setPreviewReceipt(null)}
                 className="w-9 h-9 rounded-full bg-[#F3F6FA] border border-[var(--scout-border)] flex items-center justify-center text-[#073B70] hover:bg-red-50 hover:border-red-200 hover:text-red-600 transition-colors cursor-pointer shrink-0"
               >
                 <CloseIcon className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-6">
+            <div className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto">
               <Suspense fallback={<AdminTabFallback lang={lang} />}>
                 <ReceiptCard
                   lang={lang}
-                  mode="full"
+                  mode="preview"
                   trackingCode={previewReceipt.trackingCode}
                   fullName={previewReceipt.fullName}
                   email={previewReceipt.email}
@@ -1573,28 +1306,31 @@ export function AdminDashboard({
               </Suspense>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
 
       {/* Individual Member Deletion Confirmation Dialog */}
-      {confirmDeleteMember && (
-        <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-5"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lang === 'ar' ? 'تأكيد حذف المنخرط' : 'Confirmer la suppression'}
-        >
-          <div className="scout-card max-w-md w-full p-6 space-y-4 border border-red-200 shadow-2xl">
+      {confirmDeleteMember &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-5"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isAr ? 'تأكيد حذف المنخرط' : 'Confirmer la suppression'}
+          >
+          <div className="bg-white rounded-[var(--radius-lg)] max-w-md w-full p-6 space-y-4 border border-red-200 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
                 <TrashIcon className="w-5 h-5" />
               </div>
               <div className="min-w-0 text-start">
                 <h3 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70]">
-                  {lang === 'ar' ? 'تأكيد حذف المنخرط' : 'Confirmer la suppression'}
+                  {isAr ? 'تأكيد حذف المنخرط' : 'Confirmer la suppression'}
                 </h3>
                 <p className="text-[13px] text-[var(--scout-text-muted)] mt-1 leading-relaxed">
-                  {lang === 'ar'
+                  {isAr
                     ? `هل أنت متأكد من حذف ملف المنخرط "${confirmDeleteMember.fullName}" (${confirmDeleteMember.trackingCode}) بشكل نهائي؟`
                     : `Voulez-vous supprimer définitivement le dossier de "${confirmDeleteMember.fullName}" (${confirmDeleteMember.trackingCode}) ?`}
                 </p>
@@ -1607,7 +1343,7 @@ export function AdminDashboard({
                 onClick={() => setConfirmDeleteMember(null)}
                 className="scout-btn scout-btn-outline min-h-[40px] px-4 text-[13px]"
               >
-                {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+                {isAr ? 'إلغاء' : 'Annuler'}
               </button>
               <button
                 type="button"
@@ -1617,32 +1353,35 @@ export function AdminDashboard({
                 className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[40px] px-5 text-[13px]"
               >
                 <TrashIcon className="w-4 h-4 shrink-0" />
-                <span>{lang === 'ar' ? 'تأكيد الحذف' : 'Supprimer'}</span>
+                <span>{isAr ? 'تأكيد الحذف' : 'Supprimer'}</span>
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
 
       {/* Batch Members Deletion Confirmation Dialog */}
-      {confirmBatchDelete && (
-        <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-5"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lang === 'ar' ? 'تأكيد الحذف الجماعي' : 'Confirmer la suppression groupée'}
-        >
-          <div className="scout-card max-w-md w-full p-6 space-y-4 border border-red-200 shadow-2xl">
+      {confirmBatchDelete &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-5"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isAr ? 'تأكيد الحذف الجماعي' : 'Confirmer la suppression groupée'}
+          >
+          <div className="bg-white rounded-[var(--radius-lg)] max-w-md w-full p-6 space-y-4 border border-red-200 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
                 <TrashIcon className="w-5 h-5" />
               </div>
               <div className="min-w-0 text-start">
                 <h3 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70]">
-                  {lang === 'ar' ? 'تأكيد حذف المنخرطين المحددين' : 'Supprimer la sélection'}
+                  {isAr ? 'تأكيد حذف المنخرطين المحددين' : 'Supprimer la sélection'}
                 </h3>
                 <p className="text-[13px] text-[var(--scout-text-muted)] mt-1 leading-relaxed">
-                  {lang === 'ar'
+                  {isAr
                     ? `هل أنت متأكد من حذف (${selectedCodes.length}) منخرطين محددين بشكل نهائي؟ لا يمكن التراجع عن هذا الإجراء.`
                     : `Voulez-vous supprimer définitivement les ${selectedCodes.length} dossiers sélectionnés ?`}
                 </p>
@@ -1655,7 +1394,7 @@ export function AdminDashboard({
                 onClick={() => setConfirmBatchDelete(false)}
                 className="scout-btn scout-btn-outline min-h-[40px] px-4 text-[13px]"
               >
-                {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+                {isAr ? 'إلغاء' : 'Annuler'}
               </button>
               <button
                 type="button"
@@ -1665,34 +1404,37 @@ export function AdminDashboard({
                 className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[40px] px-5 text-[13px]"
               >
                 <TrashIcon className="w-4 h-4 shrink-0" />
-                <span>{lang === 'ar' ? 'تأكيد الحذف الجماعي' : 'Confirmer'}</span>
+                <span>{isAr ? 'تأكيد الحذف الجماعي' : 'Confirmer'}</span>
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
 
-      {/* Admin Stats Reset & Clear Members Confirmation Dialog (Preserves Settings & Images) */}
-      {confirmResetData && (
-        <div
-          className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-5"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lang === 'ar' ? 'تأكيد تصفير معطيات الإدارة' : 'Confirmer la réinitialisation'}
-        >
-          <div className="scout-card max-w-md w-full p-6 space-y-4 border border-red-200 shadow-2xl">
+      {/* Admin Stats Reset & Clear Members Confirmation Dialog */}
+      {confirmResetData &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-5"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isAr ? 'تأكيد تصفير معطيات الإدارة' : 'Confirmer la réinitialisation'}
+          >
+          <div className="bg-white rounded-[var(--radius-lg)] max-w-md w-full p-6 space-y-4 border border-red-200 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
                 <RotateCcwIcon className="w-5 h-5" />
               </div>
               <div className="min-w-0 text-start">
                 <h3 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70]">
-                  {lang === 'ar'
+                  {isAr
                     ? 'تصفير معطيات الإدارة ومسح جميع المنخرطين'
                     : 'Réinitialiser les statistiques et vider les adhérents'}
                 </h3>
                 <p className="text-[13px] text-[var(--scout-text-muted)] mt-1 leading-relaxed">
-                  {lang === 'ar'
+                  {isAr
                     ? 'سيتم تصفير جميع عدادات الإدارة ومسح قائمة المنخرطين المسجلين بالكامل، مع الحفاظ التام على معطيات الإعدادات والصور الخاصة بالمنصة.'
                     : 'Toutes les statistiques seront remises à zéro et les dossiers supprimés, tout en conservant les paramètres et les images.'}
                 </p>
@@ -1705,7 +1447,7 @@ export function AdminDashboard({
                 onClick={() => setConfirmResetData(false)}
                 className="scout-btn scout-btn-outline min-h-[40px] px-4 text-[13px]"
               >
-                {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+                {isAr ? 'إلغاء' : 'Annuler'}
               </button>
               <button
                 type="button"
@@ -1715,12 +1457,20 @@ export function AdminDashboard({
                 className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[40px] px-5 text-[13px]"
               >
                 <RotateCcwIcon className="w-4 h-4 shrink-0" />
-                <span>{lang === 'ar' ? 'تأكيد التصفير' : 'Confirmer'}</span>
+                <span>{isAr ? 'تأكيد التصفير' : 'Confirmer'}</span>
               </button>
             </div>
           </div>
-        </div>
-      )}
-    </section>
+        </div>,
+          document.body
+        )}
+
+      {/* Floating OSN Toast Notifications */}
+      <ScoutToast
+        toast={toast}
+        onDismiss={() => setToast(null)}
+        dismissLabel={isAr ? 'إغلاق الإشعار' : 'Fermer la notification'}
+      />
+    </div>
   );
 }

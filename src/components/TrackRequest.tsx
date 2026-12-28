@@ -258,7 +258,7 @@ export function TrackRequest({ lang, initialCode = '' }: TrackRequestProps) {
 
               <ReceiptCard
                 lang={lang}
-                mode="card"
+                mode="preview"
                 trackingCode={result.trackingCode}
                 fullName={memberFullName}
                 email={result.email}

@@ -8,6 +8,8 @@ import { HeroVideoShowcase } from './components/HeroVideoShowcase';
 import { MembersSection } from './components/MembersSection';
 import { NationalBranchesSection } from './components/NationalBranchesSection';
 import { NewsProgramsSection } from './components/NewsProgramsSection';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { OurActivitiesSection } from './components/OurActivitiesSection';
 import { PartnersSection } from './components/PartnersSection';
 import { ArrowLeftIcon, ArrowRightIcon, SpinnerIcon } from './components/ScoutIcons';
 import { getTranslations } from './i18n/translations';
@@ -21,6 +23,8 @@ import {
   type Language,
   type OpinionsSummary,
   type PageView,
+  type PortalActivityRecord,
+  type PortalNewsRecord,
   type SiteImages,
 } from './types/scout';
 import { isValidTrackingCode, normalizeTrackingCode } from './utils/validation';
@@ -66,6 +70,8 @@ interface CachedBootstrap {
   settings?: DelegationSettings;
   siteImages?: SiteImages;
   opinionsSummary?: OpinionsSummary;
+  portalActivities?: PortalActivityRecord[];
+  portalNews?: PortalNewsRecord[];
 }
 
 function readCachedBootstrap(): CachedBootstrap | null {
@@ -94,15 +100,25 @@ export default function App() {
       totalCount: 0,
     }
   );
+  const [portalActivities, setPortalActivities] = useState<PortalActivityRecord[]>(
+    Array.isArray(initialCache?.portalActivities) ? initialCache.portalActivities : []
+  );
+  const [portalNews, setPortalNews] = useState<PortalNewsRecord[]>(
+    Array.isArray(initialCache?.portalNews) ? initialCache.portalNews : []
+  );
 
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [lang]);
 
-  // Support QR code deep-link: /?track=OSN-JS-2026-XXXXXX
+  // Support QR code deep-link (/?track=...) and installed Admin app deep-link (/?view=admin)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const paramView = params.get('view');
+    if (paramView === 'admin' || paramView === 'register' || paramView === 'track') {
+      setActiveView(paramView);
+    }
     const paramTrack = params.get('track');
     if (paramTrack && isValidTrackingCode(paramTrack)) {
       setTrackCode(normalizeTrackingCode(paramTrack));
@@ -116,11 +132,15 @@ export default function App() {
       settings: loadedSettings,
       siteImages: loadedImages,
       opinionsSummary: loadedOpinions,
+      portalActivities: loadedActivities,
+      portalNews: loadedNews,
     } = await fetchPublicBootstrap();
     setStats(loadedStats);
     setSettings(loadedSettings);
     setSiteImages(loadedImages);
     setOpinionsSummary(loadedOpinions);
+    setPortalActivities(loadedActivities);
+    setPortalNews(loadedNews);
     try {
       localStorage.setItem(
         BOOTSTRAP_CACHE_KEY,
@@ -129,8 +149,30 @@ export default function App() {
           settings: loadedSettings,
           siteImages: loadedImages,
           opinionsSummary: loadedOpinions,
+          portalActivities: loadedActivities,
+          portalNews: loadedNews,
         })
       );
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handlePortalActivitiesUpdated = (next: PortalActivityRecord[]) => {
+    setPortalActivities(next);
+    try {
+      const cached = readCachedBootstrap() ?? {};
+      localStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify({ ...cached, portalActivities: next }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handlePortalNewsUpdated = (next: PortalNewsRecord[]) => {
+    setPortalNews(next);
+    try {
+      const cached = readCachedBootstrap() ?? {};
+      localStorage.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify({ ...cached, portalNews: next }));
     } catch {
       // Ignore storage quota errors
     }
@@ -168,7 +210,7 @@ export default function App() {
           onToggleLang={handleToggleLang}
         />
 
-        <main className="flex-1">
+        <main className="flex-1 flex flex-col">
           {activeView === 'home' && (
             <div key="home" className="scout-view-enter">
               <HeroSection
@@ -182,8 +224,10 @@ export default function App() {
               <NewsProgramsSection
                 lang={lang}
                 seasonYear={stats.seasonYear}
+                newsItems={portalNews}
                 onNavigate={handleNavigate}
               />
+              <OurActivitiesSection lang={lang} activities={portalActivities} />
               <HeroVideoShowcase lang={lang} seasonYear={stats.seasonYear} />
               <NationalBranchesSection lang={lang} />
               <MembersSection lang={lang} />
@@ -221,7 +265,7 @@ export default function App() {
           )}
 
           {activeView === 'track' && (
-            <div key="track" className="scout-view-enter">
+            <div key="track" className="scout-view-enter flex-1 flex flex-col">
               <Suspense fallback={<ViewLoadingFallback lang={lang} />}>
                 <TrackRequest lang={lang} initialCode={trackCode} />
               </Suspense>
@@ -229,7 +273,7 @@ export default function App() {
           )}
 
           {activeView === 'admin' && (
-            <div key="admin" className="scout-view-enter">
+            <div key="admin" className="scout-view-enter flex-1 flex flex-col">
               <Suspense fallback={<ViewLoadingFallback lang={lang} />}>
                 <AdminDashboard
                   lang={lang}
@@ -237,10 +281,14 @@ export default function App() {
                   settings={settings}
                   siteImages={siteImages}
                   opinionsSummary={opinionsSummary}
+                  portalActivities={portalActivities}
+                  portalNews={portalNews}
                   onStatsUpdated={setStats}
                   onSettingsUpdated={setSettings}
                   onSiteImagesUpdated={setSiteImages}
                   onOpinionsUpdated={setOpinionsSummary}
+                  onPortalActivitiesUpdated={handlePortalActivitiesUpdated}
+                  onPortalNewsUpdated={handlePortalNewsUpdated}
                 />
               </Suspense>
             </div>
@@ -254,6 +302,7 @@ export default function App() {
           onOpinionsUpdated={setOpinionsSummary}
           showOpinions={activeView === 'home'}
         />
+        <OfflineIndicator lang={lang} />
       </div>
     </ErrorBoundary>
   );

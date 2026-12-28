@@ -840,7 +840,7 @@ export function RegistrationForm({
           <div className="max-w-3xl mx-auto">
             <ReceiptCard
               lang={lang}
-              mode="full"
+              mode="preview"
               trackingCode={receipt.trackingCode}
               fullName={fullName}
               email={email}

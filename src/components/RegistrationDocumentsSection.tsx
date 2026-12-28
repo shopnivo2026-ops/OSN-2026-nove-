@@ -10,12 +10,13 @@ import type { Language } from '../types/scout';
 import {
   buildDigitalCommitmentLines,
   ENROLLMENT_DOCUMENTS_CHECKLIST,
-  renderScoutDocumentPngDataUrl,
+  renderScoutDocumentCanvas,
   sanitizeDownloadFilename,
   SCOUT_DOCUMENT_TEMPLATES,
   triggerFileDownload,
   type ScoutDocumentId,
 } from '../utils/scoutDocuments';
+import { downloadCanvasesAsA4Pdf, normalizeA4FileBase } from '../utils/a4Pdf';
 
 interface RegistrationDocumentsSectionProps {
   lang: Language;
@@ -28,7 +29,32 @@ export function RegistrationDocumentsSection({
 }: RegistrationDocumentsSectionProps) {
   const isRtl = lang === 'ar';
   const [downloadingId, setDownloadingId] = useState<ScoutDocumentId | null>(null);
+  const [downloadFormat, setDownloadFormat] = useState<'pdf' | 'png'>('pdf');
   const [lastDownloadedMsg, setLastDownloadedMsg] = useState<string | null>(null);
+
+  const exportDocument = async (
+    docParams: {
+      title: string;
+      subtitle: string;
+      paragraphs: string[];
+      signatures: [string, string];
+    },
+    fileBase: string
+  ) => {
+    const canvas = await renderScoutDocumentCanvas({
+      ...docParams,
+      lang,
+      seasonYear,
+    });
+    if (downloadFormat === 'pdf') {
+      downloadCanvasesAsA4Pdf([canvas], fileBase, 'portrait');
+    } else {
+      triggerFileDownload(
+        canvas.toDataURL('image/png', 1.0),
+        sanitizeDownloadFilename(normalizeA4FileBase(fileBase), 'png')
+      );
+    }
+  };
 
   const handleDownloadTemplate = async (docId: Exclude<ScoutDocumentId, 'digital_commitment'>) => {
     const template = SCOUT_DOCUMENT_TEMPLATES.find((item) => item.id === docId);
@@ -37,19 +63,19 @@ export function RegistrationDocumentsSection({
     setDownloadingId(docId);
     setLastDownloadedMsg(null);
     try {
-      const dataUrl = await renderScoutDocumentPngDataUrl({
-        title: isRtl ? template.docHeaderAr : template.docHeaderFr,
-        subtitle: isRtl ? template.subtitleAr : template.subtitleFr,
-        paragraphs: isRtl ? template.paragraphsAr : template.paragraphsFr,
-        signatures: isRtl ? template.signaturesAr : template.signaturesFr,
-        lang,
-        seasonYear,
-      });
-      triggerFileDownload(dataUrl, sanitizeDownloadFilename(`${template.fileNameBase}_${seasonYear}`));
+      await exportDocument(
+        {
+          title: isRtl ? template.docHeaderAr : template.docHeaderFr,
+          subtitle: isRtl ? template.subtitleAr : template.subtitleFr,
+          paragraphs: isRtl ? template.paragraphsAr : template.paragraphsFr,
+          signatures: isRtl ? template.signaturesAr : template.signaturesFr,
+        },
+        `${template.fileNameBase}_${seasonYear}`
+      );
       setLastDownloadedMsg(
         isRtl
-          ? `تم تحميل "${template.titleAr}".`
-          : `Document "${template.titleFr}" téléchargé.`
+          ? `تم تحميل "${template.titleAr}" (${downloadFormat.toUpperCase()}).`
+          : `Document "${template.titleFr}" téléchargé (${downloadFormat.toUpperCase()}).`
       );
     } finally {
       setDownloadingId(null);
@@ -60,28 +86,25 @@ export function RegistrationDocumentsSection({
     setDownloadingId('digital_commitment');
     setLastDownloadedMsg(null);
     try {
-      const dataUrl = await renderScoutDocumentPngDataUrl({
-        title: isRtl
-          ? 'التزام شخصي باحترام القانون الداخلي للمنظمة'
-          : 'ENGAGEMENT PERSONNEL AU RÈGLEMENT INTÉRIEUR',
-        subtitle: isRtl
-          ? 'نسخة رقمية متضمنة لشعار المنظمة وبنود الالتزام'
-          : 'Version numérique officielle avec l’emblème de l’OSN',
-        paragraphs: buildDigitalCommitmentLines(lang, seasonYear),
-        signatures: isRtl
-          ? ['إمضاء المنخرط(ة)', 'تأشيرة قيادة مندوبية جمعة سحيم']
-          : ['Signature du membre', 'Visa de la Délégation Jemaat Shaim'],
-        lang,
-        seasonYear,
-      });
-      triggerFileDownload(
-        dataUrl,
-        sanitizeDownloadFilename(`وثيقة_التزام_رقمي_OSN_${seasonYear}`)
+      await exportDocument(
+        {
+          title: isRtl
+            ? 'التزام شخصي باحترام القانون الداخلي للمنظمة'
+            : 'ENGAGEMENT PERSONNEL AU RÈGLEMENT INTÉRIEUR',
+          subtitle: isRtl
+            ? 'نسخة رقمية متضمنة لشعار المنظمة وبنود الالتزام'
+            : 'Version numérique officielle avec l’emblème de l’OSN',
+          paragraphs: buildDigitalCommitmentLines(lang, seasonYear),
+          signatures: isRtl
+            ? ['إمضاء المنخرط(ة)', 'تأشيرة قيادة مندوبية جمعة سحيم']
+            : ['Signature du membre', 'Visa de la Délégation Jemaat Shaim'],
+        },
+        `وثيقة_التزام_رقمي_OSN_${seasonYear}`
       );
       setLastDownloadedMsg(
         isRtl
-          ? 'تم تحميل وثيقة الالتزام الرقمي.'
-          : 'Document d’engagement numérique téléchargé.'
+          ? `تم تحميل وثيقة الالتزام الرقمي (${downloadFormat.toUpperCase()}).`
+          : `Document d’engagement numérique téléchargé (${downloadFormat.toUpperCase()}).`
       );
     } finally {
       setDownloadingId(null);
@@ -111,20 +134,53 @@ export function RegistrationDocumentsSection({
       <div className="scout-card">
         <div className="scout-accent-bar" />
 
-        {/* Section heading with bold solid document medallion */}
-        <div className="px-6 py-4 border-b border-[var(--scout-border-subtle)] flex items-center gap-3.5 text-start">
-          <div className="w-11 h-11 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[#334155] flex items-center justify-center shrink-0">
-            <SolidDocumentIcon className="w-5.5 h-5.5" />
+        {/* Section heading with bold solid document medallion & format selector */}
+        <div className="px-6 py-4 border-b border-[var(--scout-border-subtle)] flex items-center justify-between gap-4 text-start">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[#334155] flex items-center justify-center shrink-0">
+              <SolidDocumentIcon className="w-5.5 h-5.5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="scout-section-title">
+                {isRtl ? 'قسم تحميل الوثائق' : 'Téléchargement des documents'}
+              </h3>
+              <p className="text-[13px] text-[var(--scout-text-muted)] mt-0.5">
+                {isRtl
+                  ? 'جميع الوثائق جاهزة للتحميل والطباعة مع الشعار الرسمي للمنظمة.'
+                  : 'Tous les documents sont prêts à télécharger et imprimer avec l’emblème de l’OSN.'}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h3 className="scout-section-title">
-              {isRtl ? 'قسم تحميل الوثائق' : 'Section de téléchargement'}
-            </h3>
-            <p className="text-[13px] text-[var(--scout-text-muted)] mt-0.5">
-              {isRtl
-                ? 'وثائق ومساطر التسجيل (يُحفظ الشعار الرسمي داخل كل وثيقة عند التحميل).'
-                : 'Documents et procédures d’inscription (l’emblème officiel est intégré à chaque document téléchargé).'}
-            </p>
+
+          <div
+            className="inline-flex items-center rounded-lg border border-[var(--scout-border)] bg-[#F3F6FA] p-1 shrink-0"
+            role="group"
+            aria-label={isRtl ? 'صيغة التحميل' : 'Format de téléchargement'}
+          >
+            <button
+              type="button"
+              data-testid="doc-format-pdf-btn"
+              onClick={() => setDownloadFormat('pdf')}
+              className={`px-3 py-1.5 rounded-md text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                downloadFormat === 'pdf'
+                  ? 'bg-[#B91C1C] text-white shadow-xs'
+                  : 'text-[#073B70] hover:bg-white'
+              }`}
+            >
+              PDF
+            </button>
+            <button
+              type="button"
+              data-testid="doc-format-png-btn"
+              onClick={() => setDownloadFormat('png')}
+              className={`px-3 py-1.5 rounded-md text-[12px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                downloadFormat === 'png'
+                  ? 'bg-[#073B70] text-white shadow-xs'
+                  : 'text-[#073B70] hover:bg-white'
+              }`}
+            >
+              PNG
+            </button>
           </div>
         </div>
 

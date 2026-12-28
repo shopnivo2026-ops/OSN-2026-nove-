@@ -551,6 +551,56 @@ const ICON_NODES = {
     ['line', { x1: '22', x2: '16', y1: '9', y2: '15' }],
     ['line', { x1: '16', x2: '22', y1: '9', y2: '15' }],
   ],
+  barChart3: [
+    ['path', { d: 'M3 3v16a2 2 0 0 0 2 2h16' }],
+    ['path', { d: 'M18 17V9' }],
+    ['path', { d: 'M13 17V5' }],
+    ['path', { d: 'M8 17v-3' }],
+  ],
+  clipboardCheck: [
+    ['rect', { width: '8', height: '4', x: '8', y: '2', rx: '1', ry: '1' }],
+    ['path', { d: 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2' }],
+    ['path', { d: 'm9 14 2 2 4-4' }],
+  ],
+  inbox: [
+    ['path', { d: 'M22 12h-6l-2 3h-4l-2-3H2' }],
+    ['path', { d: 'M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z' }],
+  ],
+  table2: [
+    ['path', { d: 'M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18' }],
+  ],
+  pencil: [
+    ['path', { d: 'M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z' }],
+    ['path', { d: 'm15 5 4 4' }],
+  ],
+  briefcase: [
+    ['path', { d: 'M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16' }],
+    ['rect', { width: '20', height: '14', x: '2', y: '6', rx: '2' }],
+  ],
+  panelLeft: [
+    ['rect', { width: '18', height: '18', x: '3', y: '3', rx: '2' }],
+    ['path', { d: 'M9 3v18' }],
+  ],
+  landmark: [
+    ['line', { x1: '3', x2: '21', y1: '22', y2: '22' }],
+    ['line', { x1: '6', x2: '6', y1: '18', y2: '11' }],
+    ['line', { x1: '10', x2: '10', y1: '18', y2: '11' }],
+    ['line', { x1: '14', x2: '14', y1: '18', y2: '11' }],
+    ['line', { x1: '18', x2: '18', y1: '18', y2: '11' }],
+    ['path', { d: 'M12 2 20 7H4z' }],
+  ],
+  clipboardList: [
+    ['rect', { width: '8', height: '4', x: '8', y: '2', rx: '1', ry: '1' }],
+    ['path', { d: 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2' }],
+    ['path', { d: 'M12 11h4' }],
+    ['path', { d: 'M12 16h4' }],
+    ['path', { d: 'M8 11h.01' }],
+    ['path', { d: 'M8 16h.01' }],
+  ],
+  bookOpen: [
+    ['path', { d: 'M12 7v14' }],
+    ['path', { d: 'M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z' }],
+  ],
 } as const satisfies Record<string, readonly SvgNode[]>;
 
 export function GlobeIcon({ className = 'w-5 h-5', ...props }: IconProps) {
@@ -803,6 +853,46 @@ export function Volume2Icon({ className = 'w-4 h-4', ...props }: IconProps) {
 
 export function VolumeXIcon({ className = 'w-4 h-4', ...props }: IconProps) {
   return <StrokeIcon nodes={ICON_NODES.volumeX} className={className} {...props} />;
+}
+
+export function BarChartIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.barChart3} className={className} {...props} />;
+}
+
+export function ClipboardCheckIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.clipboardCheck} className={className} {...props} />;
+}
+
+export function InboxIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.inbox} className={className} {...props} />;
+}
+
+export function TableIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.table2} className={className} {...props} />;
+}
+
+export function PencilIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.pencil} className={className} {...props} />;
+}
+
+export function BriefcaseIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.briefcase} className={className} {...props} />;
+}
+
+export function PanelLeftIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.panelLeft} className={className} {...props} />;
+}
+
+export function LandmarkIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.landmark} className={className} {...props} />;
+}
+
+export function ClipboardListIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.clipboardList} className={className} {...props} />;
+}
+
+export function BookOpenIcon({ className = 'w-4 h-4', ...props }: IconProps) {
+  return <StrokeIcon nodes={ICON_NODES.bookOpen} className={className} {...props} />;
 }
 
 /* ============================================================================

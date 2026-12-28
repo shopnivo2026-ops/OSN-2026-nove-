@@ -208,7 +208,7 @@ export function AdminMediaTab({
             <SlidersIcon className="w-3.5 h-3.5 text-[#F47721]" />
             <span>{isAr ? 'مستوى ضغط الصور الذكي:' : 'Niveau de compression intelligent :'}</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             {presetOptions.map((opt) => (
               <button
                 key={opt.id}

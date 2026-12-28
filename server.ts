@@ -7,20 +7,34 @@ import { getDbErrorCode, pingDatabase } from './src/db/index.ts';
 import {
   batchUpdateRegistrationsByCodes,
   claimInitialAdminCredential,
+  deleteAdminCredentialIfNotLast,
   deleteOpinionById,
+  deletePortalActivityById,
+  deletePortalNewsById,
   deleteRegistrationByCode,
   findTrackingStatusByCode,
+  getAdminCollection,
   getAdminCredentialByUsername,
   getPublicSettings,
   getPublicSiteImages,
   getPublicStats,
   hasAnyAdminCredential,
+  insertPortalActivity,
+  insertPortalNews,
   insertPublicOpinion,
   insertRegistrationRecord,
+  isValidAdminCollectionKey,
+  listAdminCredentials,
+  listAllAdminCollections,
   listAllRegistrations,
+  listPortalActivities,
+  listPortalNews,
   listPublicOpinions,
   resetAdminDataPreservingSettingsAndMedia,
+  updatePortalActivityById,
+  updatePortalNewsById,
   updateRegistrationStatusByCode,
+  upsertAdminCollection,
   upsertAdminCredential,
   upsertDelegationSettings,
   upsertDelegationStats,
@@ -43,6 +57,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SITE_IMAGES,
   DEFAULT_STATS,
+  type ActivityCategory,
   type ApplicationStatus,
   type RegistrationPayload,
 } from './src/types/scout.ts';
@@ -64,7 +79,7 @@ app.disable('x-powered-by');
 const PORT = Number(process.env['PORT'] || 3000);
 const isProduction = process.env['NODE_ENV'] === 'production';
 
-// Lightweight synchronous gzip response compression for larger JSON payloads
+// Non-blocking async gzip response compression for larger JSON payloads
 app.use((req, res, next) => {
   const acceptEncoding = String(req.headers['accept-encoding'] ?? '');
   if (!acceptEncoding.includes('gzip')) {
@@ -73,21 +88,29 @@ app.use((req, res, next) => {
   }
   const origJson = res.json.bind(res);
   res.json = ((body: unknown) => {
+    let serialized = '';
     try {
-      const serialized = JSON.stringify(body);
-      if (!serialized || serialized.length < 1024) {
-        return origJson(body);
+      serialized = JSON.stringify(body);
+    } catch {
+      return origJson(body);
+    }
+    if (!serialized || serialized.length < 1536) {
+      return origJson(body);
+    }
+    zlib.gzip(Buffer.from(serialized, 'utf8'), (err, compressed) => {
+      if (res.headersSent) return;
+      if (err) {
+        res.removeHeader('Content-Encoding');
+        origJson(body);
+        return;
       }
-      const compressed = zlib.gzipSync(Buffer.from(serialized, 'utf8'));
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Content-Encoding', 'gzip');
       res.setHeader('Vary', 'Accept-Encoding');
       res.removeHeader('Content-Length');
-      return res.send(compressed);
-    } catch {
-      res.removeHeader('Content-Encoding');
-      return origJson(body);
-    }
+      res.send(compressed);
+    });
+    return res;
   }) as typeof res.json;
   next();
 });
@@ -100,7 +123,14 @@ app.use(['/assets', '/src/assets'], (req, res, next) => {
   next();
 });
 
-app.use(express.json({ limit: '2mb' }));
+// Ensure admin responses are never cached by browsers, proxies, or service workers
+app.use('/api/admin', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  next();
+});
+
+app.use(express.json({ limit: '4mb' }));
 
 // Health / DB readiness check
 app.get('/api/health', async (_req, res) => {
@@ -112,17 +142,19 @@ app.get('/api/health', async (_req, res) => {
   res.json({ status: 'ok', db: 'up' });
 });
 
-// Public bootstrap: stats, settings, hero image, and visitor opinions summary
+// Public bootstrap: stats, settings, hero image, visitor opinions, activities, and published news
 app.get('/api/public/bootstrap', async (_req, res) => {
   try {
-    const [stats, settings, siteImages, opinionsSummary] = await Promise.all([
+    const [stats, settings, siteImages, opinionsSummary, portalActivities, portalNews] = await Promise.all([
       getPublicStats(),
       getPublicSettings(),
       getPublicSiteImages(),
       listPublicOpinions(15).catch(() => ({ opinions: [], averageRating: 0, totalCount: 0 })),
+      listPortalActivities(40).catch(() => []),
+      listPortalNews({ publishedOnly: true, limitCount: 24 }).catch(() => []),
     ]);
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
-    res.json({ stats, settings, siteImages, opinionsSummary });
+    res.json({ stats, settings, siteImages, opinionsSummary, portalActivities, portalNews });
   } catch (error) {
     console.error('Bootstrap fetch failed, serving defaults:', error);
     res.json({
@@ -130,6 +162,8 @@ app.get('/api/public/bootstrap', async (_req, res) => {
       settings: DEFAULT_SETTINGS,
       siteImages: DEFAULT_SITE_IMAGES,
       opinionsSummary: { opinions: [], averageRating: 0, totalCount: 0 },
+      portalActivities: [],
+      portalNews: [],
     });
   }
 });
@@ -463,6 +497,128 @@ app.post('/api/admin/change-password', requireAdmin, async (req: AuthRequest, re
   }
 });
 
+// Authenticated multi-admin account management
+app.get('/api/admin/accounts', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const accounts = await listAdminCredentials();
+    res.json({ accounts });
+  } catch (error) {
+    console.error('Admin list accounts failed:', error);
+    res.status(500).json({ error: 'Unable to load admin accounts.' });
+  }
+});
+
+app.post('/api/admin/accounts', requireAdmin, async (req: AuthRequest, res) => {
+  const validation = validateInitialPasswordSetup({
+    username: req.body?.username,
+    password: req.body?.password,
+    confirmPassword: req.body?.confirmPassword,
+  });
+  if (!validation.ok) {
+    res.status(400).json({
+      error: 'Invalid admin account details.',
+      code: validation.errorCode,
+    });
+    return;
+  }
+  try {
+    const existing = await getAdminCredentialByUsername(validation.username);
+    if (existing) {
+      res.status(409).json({
+        error: 'An admin account with this username already exists.',
+        code: 'ACCOUNT_EXISTS',
+      });
+      return;
+    }
+    const created = await upsertAdminCredential(
+      validation.username,
+      hashPassword(validation.password)
+    );
+    res.status(201).json({
+      account: {
+        username: created.username,
+        role: created.role,
+        updatedAtMs: created.updatedAt.getTime(),
+      },
+    });
+  } catch (error) {
+    console.error('Admin create account failed:', error);
+    res.status(500).json({ error: 'Unable to create admin account.' });
+  }
+});
+
+app.delete('/api/admin/accounts/:username', requireAdmin, async (req: AuthRequest, res) => {
+  const username = normalizeAdminUsername(String(req.params.username || ''));
+  if (!username) {
+    res.status(400).json({ error: 'Invalid username.' });
+    return;
+  }
+  try {
+    const result = await deleteAdminCredentialIfNotLast(username);
+    if (result === 'not_found') {
+      res.status(404).json({ error: 'Admin account not found.' });
+      return;
+    }
+    if (result === 'last_admin') {
+      res.status(400).json({
+        error: 'Cannot delete the last remaining admin account.',
+        code: 'LAST_ADMIN',
+      });
+      return;
+    }
+    res.json({ ok: true, deletedUsername: username });
+  } catch (error) {
+    console.error('Admin delete account failed:', error);
+    res.status(500).json({ error: 'Unable to delete admin account.' });
+  }
+});
+
+// Persistent Admin Collections (PostgreSQL-backed storage for all Admin tabs)
+app.get('/api/admin/collections', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const collections = await listAllAdminCollections();
+    res.json({ collections });
+  } catch (error) {
+    console.error('Admin list collections failed:', error);
+    res.status(500).json({ error: 'Unable to load admin collections.' });
+  }
+});
+
+app.get('/api/admin/collections/:key', requireAdmin, async (req: AuthRequest, res) => {
+  const key = String(req.params.key || '').trim();
+  if (!isValidAdminCollectionKey(key)) {
+    res.status(400).json({ error: 'Invalid collection key.' });
+    return;
+  }
+  try {
+    const result = await getAdminCollection(key);
+    res.json({ key, data: result.data, updatedAtMs: result.updatedAtMs });
+  } catch (error) {
+    console.error(`Admin get collection ${key} failed:`, error);
+    res.status(500).json({ error: 'Unable to load collection data.' });
+  }
+});
+
+app.put('/api/admin/collections/:key', requireAdmin, async (req: AuthRequest, res) => {
+  const key = String(req.params.key || '').trim();
+  if (!isValidAdminCollectionKey(key)) {
+    res.status(400).json({ error: 'Invalid collection key.' });
+    return;
+  }
+  if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'data')) {
+    res.status(400).json({ error: 'Missing data payload.' });
+    return;
+  }
+  try {
+    const saved = await upsertAdminCollection(key, req.body.data);
+    res.json({ ok: true, key: saved.key, updatedAtMs: saved.updatedAtMs });
+  } catch (error) {
+    console.error(`Admin save collection ${key} failed:`, error);
+    const msg = error instanceof Error ? error.message : 'Unable to save collection data.';
+    res.status(msg.includes('maximum allowed size') ? 413 : 500).json({ error: msg });
+  }
+});
+
 // Admin endpoints (PostgreSQL admin session token or verified Firebase admin token required)
 app.get('/api/admin/registrations', requireAdmin, async (req: AuthRequest, res) => {
   try {
@@ -672,6 +828,233 @@ app.delete('/api/admin/opinions/:id', requireAdmin, async (req: AuthRequest, res
   } catch (error) {
     console.error('Delete opinion failed:', error);
     res.status(500).json({ error: 'Unable to delete opinion.' });
+  }
+});
+
+// ================= Portal Public Activities & Photo Gallery (Admin CRUD) =================
+const ALLOWED_ACTIVITY_CATEGORIES = new Set<ActivityCategory>([
+  'camp',
+  'community',
+  'training',
+  'cultural',
+]);
+
+app.get('/api/portal/activities', async (_req, res) => {
+  try {
+    const activities = await listPortalActivities(60);
+    res.json({ activities });
+  } catch (error) {
+    console.error('Fetch portal activities failed:', error);
+    res.json({ activities: [] });
+  }
+});
+
+app.get('/api/admin/portal-activities', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const activities = await listPortalActivities(100);
+    res.json({ activities });
+  } catch (error) {
+    console.error('Admin list portal activities failed:', error);
+    res.status(500).json({ error: 'Unable to load activities.' });
+  }
+});
+
+app.post('/api/admin/portal-activities', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const titleAr = String(req.body?.titleAr ?? '').trim();
+    const descriptionAr = String(req.body?.descriptionAr ?? '').trim();
+    const rawCat = String(req.body?.category ?? 'camp') as ActivityCategory;
+    if (titleAr.length < 2 || descriptionAr.length < 4) {
+      res.status(400).json({ error: 'Title and description are required.' });
+      return;
+    }
+    if (!ALLOWED_ACTIVITY_CATEGORIES.has(rawCat)) {
+      res.status(400).json({ error: 'Invalid activity category.' });
+      return;
+    }
+    const record = await insertPortalActivity({
+      titleAr,
+      titleFr: String(req.body?.titleFr ?? ''),
+      descriptionAr,
+      descriptionFr: String(req.body?.descriptionFr ?? ''),
+      category: rawCat,
+      date: String(req.body?.date ?? ''),
+      locationAr: String(req.body?.locationAr ?? ''),
+      locationFr: String(req.body?.locationFr ?? ''),
+      imageUrl: req.body?.imageUrl ? String(req.body.imageUrl) : null,
+      participantsCount: Number(req.body?.participantsCount ?? 0),
+    });
+    res.status(201).json({ record });
+  } catch (error) {
+    console.error('Admin create portal activity failed:', error);
+    const msg = error instanceof Error ? error.message : 'Unable to create activity.';
+    res.status(msg.includes('Invalid image') ? 400 : 500).json({ error: msg });
+  }
+});
+
+app.put('/api/admin/portal-activities/:id', requireAdmin, async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid activity ID.' });
+    return;
+  }
+  try {
+    const titleAr = String(req.body?.titleAr ?? '').trim();
+    const descriptionAr = String(req.body?.descriptionAr ?? '').trim();
+    const rawCat = String(req.body?.category ?? 'camp') as ActivityCategory;
+    if (titleAr.length < 2 || descriptionAr.length < 4) {
+      res.status(400).json({ error: 'Title and description are required.' });
+      return;
+    }
+    if (!ALLOWED_ACTIVITY_CATEGORIES.has(rawCat)) {
+      res.status(400).json({ error: 'Invalid activity category.' });
+      return;
+    }
+    const record = await updatePortalActivityById(id, {
+      titleAr,
+      titleFr: String(req.body?.titleFr ?? ''),
+      descriptionAr,
+      descriptionFr: String(req.body?.descriptionFr ?? ''),
+      category: rawCat,
+      date: String(req.body?.date ?? ''),
+      locationAr: String(req.body?.locationAr ?? ''),
+      locationFr: String(req.body?.locationFr ?? ''),
+      imageUrl: req.body?.imageUrl ? String(req.body.imageUrl) : null,
+      participantsCount: Number(req.body?.participantsCount ?? 0),
+    });
+    if (!record) {
+      res.status(404).json({ error: 'Activity not found.' });
+      return;
+    }
+    res.json({ record });
+  } catch (error) {
+    console.error('Admin update portal activity failed:', error);
+    const msg = error instanceof Error ? error.message : 'Unable to update activity.';
+    res.status(msg.includes('Invalid image') ? 400 : 500).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/portal-activities/:id', requireAdmin, async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid activity ID.' });
+    return;
+  }
+  try {
+    const deletedId = await deletePortalActivityById(id);
+    if (!deletedId) {
+      res.status(404).json({ error: 'Activity not found.' });
+      return;
+    }
+    res.json({ ok: true, deletedId });
+  } catch (error) {
+    console.error('Admin delete portal activity failed:', error);
+    res.status(500).json({ error: 'Unable to delete activity.' });
+  }
+});
+
+// ================= Portal News & Announcements (Admin CRUD) =================
+app.get('/api/portal/news', async (_req, res) => {
+  try {
+    const news = await listPortalNews({ publishedOnly: true, limitCount: 30 });
+    res.json({ news });
+  } catch (error) {
+    console.error('Fetch portal news failed:', error);
+    res.json({ news: [] });
+  }
+});
+
+app.get('/api/admin/news', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const news = await listPortalNews({ publishedOnly: false, limitCount: 100 });
+    res.json({ news });
+  } catch (error) {
+    console.error('Admin list news failed:', error);
+    res.status(500).json({ error: 'Unable to load news.' });
+  }
+});
+
+app.post('/api/admin/news', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const titleAr = String(req.body?.titleAr ?? '').trim();
+    const summaryAr = String(req.body?.summaryAr ?? '').trim();
+    if (titleAr.length < 2 || summaryAr.length < 4) {
+      res.status(400).json({ error: 'Title and summary are required.' });
+      return;
+    }
+    const record = await insertPortalNews({
+      tagAr: String(req.body?.tagAr ?? ''),
+      tagFr: String(req.body?.tagFr ?? ''),
+      titleAr,
+      titleFr: String(req.body?.titleFr ?? ''),
+      summaryAr,
+      summaryFr: String(req.body?.summaryFr ?? ''),
+      dateLabel: String(req.body?.dateLabel ?? ''),
+      imageUrl: req.body?.imageUrl ? String(req.body.imageUrl) : null,
+      isCta: Boolean(req.body?.isCta),
+      isPublished: req.body?.isPublished !== false,
+    });
+    res.status(201).json({ record });
+  } catch (error) {
+    console.error('Admin create news failed:', error);
+    const msg = error instanceof Error ? error.message : 'Unable to create news item.';
+    res.status(msg.includes('Invalid image') ? 400 : 500).json({ error: msg });
+  }
+});
+
+app.put('/api/admin/news/:id', requireAdmin, async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid news ID.' });
+    return;
+  }
+  try {
+    const titleAr = String(req.body?.titleAr ?? '').trim();
+    const summaryAr = String(req.body?.summaryAr ?? '').trim();
+    if (titleAr.length < 2 || summaryAr.length < 4) {
+      res.status(400).json({ error: 'Title and summary are required.' });
+      return;
+    }
+    const record = await updatePortalNewsById(id, {
+      tagAr: String(req.body?.tagAr ?? ''),
+      tagFr: String(req.body?.tagFr ?? ''),
+      titleAr,
+      titleFr: String(req.body?.titleFr ?? ''),
+      summaryAr,
+      summaryFr: String(req.body?.summaryFr ?? ''),
+      dateLabel: String(req.body?.dateLabel ?? ''),
+      imageUrl: req.body?.imageUrl ? String(req.body.imageUrl) : null,
+      isCta: Boolean(req.body?.isCta),
+      isPublished: req.body?.isPublished !== false,
+    });
+    if (!record) {
+      res.status(404).json({ error: 'News item not found.' });
+      return;
+    }
+    res.json({ record });
+  } catch (error) {
+    console.error('Admin update news failed:', error);
+    const msg = error instanceof Error ? error.message : 'Unable to update news item.';
+    res.status(msg.includes('Invalid image') ? 400 : 500).json({ error: msg });
+  }
+});
+
+app.delete('/api/admin/news/:id', requireAdmin, async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid news ID.' });
+    return;
+  }
+  try {
+    const deletedId = await deletePortalNewsById(id);
+    if (!deletedId) {
+      res.status(404).json({ error: 'News item not found.' });
+      return;
+    }
+    res.json({ ok: true, deletedId });
+  } catch (error) {
+    console.error('Admin delete news failed:', error);
+    res.status(500).json({ error: 'Unable to delete news item.' });
   }
 });
 

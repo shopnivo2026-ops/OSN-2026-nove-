@@ -1,8 +1,6 @@
 import {
   CheckCircleIcon,
-  CheckIcon,
   ClockIcon,
-  CopyIcon,
   DownloadIcon,
   PrinterIcon,
   QrCodeIcon,
@@ -10,23 +8,23 @@ import {
   ShieldCheckIcon,
   SpinnerIcon,
   UserIcon,
-  WhatsAppIcon,
   XCircleIcon,
 } from './ScoutIcons';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { SCOUT_STAGES, type Language, type ScoutStage } from '../types/scout';
-import { buildTrackingShareUrl, buildWhatsAppUrl } from '../utils/portalHelpers';
+import { buildTrackingShareUrl } from '../utils/portalHelpers';
 import {
   buildElectronicFormSections,
-  renderElectronicFormPngDataUrl,
+  renderElectronicFormCanvas,
   sanitizeDownloadFilename,
   triggerFileDownload,
 } from '../utils/scoutDocuments';
+import { downloadCanvasesAsA4Pdf, normalizeA4FileBase } from '../utils/a4Pdf';
 
 interface ReceiptCardProps {
   lang: Language;
-  mode?: 'full' | 'letter' | 'card';
+  mode?: 'full' | 'letter' | 'card' | 'preview';
   trackingCode: string;
   fullName: string;
   email?: string;
@@ -54,7 +52,7 @@ interface ReceiptCardProps {
 
 export function ReceiptCard({
   lang,
-  mode = 'full',
+  mode = 'preview',
   trackingCode,
   fullName,
   email,
@@ -79,11 +77,9 @@ export function ReceiptCard({
   onTrackClick,
   onNewClick,
 }: ReceiptCardProps) {
-  const showLetter = mode === 'full' || mode === 'letter';
   const isAr = lang === 'ar';
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const [copied, setCopied] = useState(false);
-  const [downloading, setDownloading] = useState(false);
+  const [downloading, setDownloading] = useState<'pdf' | 'png' | null>(null);
 
   const resolvedFullName =
     fullName.trim() || (isAr ? 'منخرط كشفي' : 'Membre scout');
@@ -150,36 +146,27 @@ export function ReceiptCard({
 
   const sections = buildElectronicFormSections(formData, lang);
 
-  const handleCopy = async () => {
+  const handleDownloadElectronicForm = async (format: 'pdf' | 'png' = 'pdf') => {
+    setDownloading(format);
     try {
-      await navigator.clipboard.writeText(trackingCode);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Ignore clipboard failure
-    }
-  };
-
-  const handleDownloadElectronicForm = async () => {
-    setDownloading(true);
-    try {
-      const pngDataUrl = await renderElectronicFormPngDataUrl(formData, lang);
-      const fileName = sanitizeDownloadFilename(
-        isAr
-          ? `الاستمارة_الإلكترونية_${trackingCode}`
-          : `formulaire_electronique_${trackingCode}`
-      );
-      triggerFileDownload(pngDataUrl, fileName);
+      const canvas = await renderElectronicFormCanvas(formData, lang);
+      const baseName = isAr
+        ? `الاستمارة_الإلكترونية_${trackingCode}`
+        : `formulaire_electronique_${trackingCode}`;
+      if (format === 'pdf') {
+        downloadCanvasesAsA4Pdf([canvas], baseName, 'portrait');
+      } else {
+        triggerFileDownload(
+          canvas.toDataURL('image/png', 1.0),
+          sanitizeDownloadFilename(normalizeA4FileBase(baseName), 'png')
+        );
+      }
     } catch (err) {
-      console.error('Electronic form PNG export failed:', err);
+      console.error('Electronic form export failed:', err);
     } finally {
-      setDownloading(false);
+      setDownloading(null);
     }
   };
-
-  const shareText = isAr
-    ? `الاستمارة الإلكترونية للانخراط — منظمة الكشاف الوطني — مندوبية جمعة سحيم\nالاسم الكامل: ${resolvedFullName}\nرمز التتبع: ${trackingCode}\nالفوج: ${troop}`
-    : `Formulaire électronique d'adhésion — Organisation Scout National — Jemaat Shaim\nNom complet : ${resolvedFullName}\nCode : ${trackingCode}\nGroupe : ${troop}`;
 
   const renderStatusTag = () => {
     if (status === 'approved') {
@@ -206,36 +193,14 @@ export function ReceiptCard({
     );
   };
 
-  return (
-    <div className="space-y-5 max-w-3xl mx-auto w-full">
-      {/* Thank-You Banner Shown Upon Successful Registration Submission */}
-      {showLetter && (
-        <div
-          data-testid="thank-you-message"
-          className="no-print scout-alert-success p-5 rounded-xl flex items-start gap-3.5 shadow-xs"
-        >
-          <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
-            <CheckCircleIcon className="w-5 h-5 text-emerald-600" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <h2 className="font-[var(--font-display)] font-extrabold text-[1.1rem] text-emerald-900 leading-snug">
-              {isAr
-                ? `شكراً لك يا ${resolvedFullName}! تم استلام طلب انخراطك بنجاح.`
-                : `Merci ${resolvedFullName} ! Votre demande d’adhésion a bien été enregistrée.`}
-            </h2>
-            <p className="text-[13px] text-emerald-800 mt-0.5 leading-relaxed">
-              {isAr
-                ? 'استمارتك الإلكترونية الرسمية بجميع معطياتك جاهزة أدناه للتحميل أو التتبع في أي وقت.'
-                : 'Votre formulaire électronique officiel complet est prêt ci-dessous pour téléchargement ou suivi.'}
-            </p>
-          </div>
-        </div>
-      )}
+  const showNavActions = Boolean(onTrackClick || onNewClick);
 
-      {/* Official Complete Electronic Registration Form */}
+  return (
+    <div className="space-y-4 max-w-3xl mx-auto w-full">
+      {/* Official Clean Electronic Registration Form Sheet */}
       <div
         data-testid="printable-receipt-card"
-        className="print-card scout-card overflow-hidden"
+        className="print-card bg-white rounded-xl border border-slate-300 ring-1 ring-[#073B70]/10 shadow-md overflow-hidden"
       >
         {/* Official Navy Masthead */}
         <div className="bg-[#073B70] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b-4 border-[#F47721]">
@@ -266,7 +231,7 @@ export function ReceiptCard({
         </div>
 
         {/* Institutional Metadata Strip */}
-        <div className="px-6 py-2.5 bg-[#F7F9FC] border-b border-[var(--scout-border-subtle)] flex flex-wrap items-center justify-between gap-3 text-[12px]">
+        <div className="px-6 py-2.5 bg-[#F4F7FB] border-b border-[var(--scout-border)] flex flex-wrap items-center justify-between gap-3 text-[12px]">
           <div className="flex items-center gap-2 text-[#243B53] font-semibold">
             <span>{isAr ? `الموسم الكشفي ${seasonYear}` : `Saison scoute ${seasonYear}`}</span>
             <span aria-hidden="true" className="text-slate-300">·</span>
@@ -322,14 +287,14 @@ export function ReceiptCard({
             </p>
             <p className="text-[12.5px] text-[var(--scout-text-muted)] mt-1">
               {isAr
-                ? 'استمارة إلكترونية رسمية متضمنة لكافة بيانات التسجيل المصرح بها.'
-                : 'Formulaire électronique officiel contenant l’ensemble des informations déclarées.'}
+                ? 'استمارة انخراط رسمية تتضمن المعطيات المصرح بها.'
+                : 'Formulaire d’adhésion officiel regroupant les informations déclarées.'}
             </p>
           </div>
 
           {/* 3. QR Verification & Tracking Code */}
-          <div className="flex flex-col items-center shrink-0 w-[140px]">
-            <div className="w-[108px] h-[108px] rounded-lg border border-[var(--scout-border)] bg-white p-1.5 flex items-center justify-center">
+          <div className="flex flex-col items-center shrink-0 w-[144px]">
+            <div className="w-[104px] h-[104px] rounded-lg border border-[var(--scout-border)] bg-white p-1.5 flex items-center justify-center">
               {qrDataUrl ? (
                 <img
                   src={qrDataUrl}
@@ -352,14 +317,14 @@ export function ReceiptCard({
         </div>
 
         {/* Complete Registered Fields Across All Sections */}
-        <div className="p-6 bg-white space-y-5">
+        <div className="p-6 bg-white space-y-4">
           {sections.map((section) => (
             <div
               key={section.title}
-              className="border border-[var(--scout-border)] rounded-xl overflow-hidden"
+              className="border border-[var(--scout-border)] rounded-lg overflow-hidden"
             >
-              <div className="bg-[#F3F7FC] px-4 py-2.5 border-b border-[var(--scout-border)]">
-                <h4 className="font-[var(--font-display)] font-bold text-[13.5px] text-[#073B70]">
+              <div className="bg-[#F3F7FC] px-4 py-2 border-b border-[var(--scout-border)]">
+                <h4 className="font-[var(--font-display)] font-bold text-[13px] text-[#073B70]">
                   {section.title}
                 </h4>
               </div>
@@ -389,7 +354,7 @@ export function ReceiptCard({
           ))}
 
           {adminNote && adminNote.trim() && (
-            <div className="rounded-xl bg-[#FFF8F1] border border-[#FDBA74] px-4 py-3 text-start">
+            <div className="rounded-lg bg-[#FFF8F1] border border-[#FDBA74] px-4 py-3 text-start">
               <p className="text-[11.5px] font-bold text-[#C4550B]">
                 {isAr ? 'ملاحظة إدارة المندوبية' : 'Note de l’administration'}
               </p>
@@ -398,47 +363,80 @@ export function ReceiptCard({
               </p>
             </div>
           )}
+
+          {/* Official Signature Boxes matching exported document */}
+          <div className="grid grid-cols-2 gap-4 pt-3">
+            <div className="border border-slate-300 rounded-lg bg-[#FAFBFD] p-3.5 text-center">
+              <p className="text-[12px] font-bold text-[#073B70]">
+                {isAr ? 'إمضاء المنخرط(ة) أو ولي الأمر' : 'Signature du membre / tuteur'}
+              </p>
+              <div className="h-10 border-b border-dashed border-slate-300 mx-4" />
+            </div>
+            <div className="border border-slate-300 rounded-lg bg-[#FAFBFD] p-3.5 text-center">
+              <p className="text-[12px] font-bold text-[#073B70]">
+                {isAr ? 'تأشيرة قيادة مندوبية جمعة سحيم' : 'Visa de la Délégation Jemaat Shaim'}
+              </p>
+              <div className="h-10 border-b border-dashed border-slate-300 mx-4" />
+            </div>
+          </div>
         </div>
 
         {/* Official Form Footer Band */}
-        <div className="px-6 py-2.5 bg-[#FAFBFD] border-t border-[var(--scout-border-subtle)] flex flex-wrap items-center justify-between gap-3 text-[11.5px] text-[var(--scout-text-muted)]">
+        <div className="px-6 py-2.5 bg-[#F7F9FC] border-t border-[var(--scout-border)] flex flex-wrap items-center justify-between gap-3 text-[11.5px] text-[var(--scout-text-muted)]">
           <span className="inline-flex items-center gap-1.5 font-bold text-[#073B70]">
             <ShieldCheckIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
             <span>
               {isAr
-                ? 'قيادة مندوبية جمعة سحيم — منظمة الكشاف الوطني'
-                : 'Délégation Jemaat Shaim — Organisation Scout National'}
+                ? 'منظمة الكشاف الوطني — مندوبية جمعة سحيم'
+                : 'Organisation Scout National — Délégation Jemaat Shaim'}
             </span>
           </span>
           <span className="font-semibold">
-            {isAr ? 'استمارة إلكترونية رسمية قابلة للتحميل' : 'Formulaire officiel téléchargeable'}
+            {isAr
+              ? `دار الشباب جمعة سحيم · إقليم آسفي (${seasonYear})`
+              : `Dar Chabab Jemaat Shaim · Province de Safi (${seasonYear})`}
           </span>
         </div>
       </div>
 
-      {/* Action Buttons (Hidden when printing) */}
-      <div className="no-print flex flex-wrap items-center justify-center gap-2.5">
+      {/* Document Export & Print Actions Only (no thank-you, copy, or share clutter) */}
+      <div className="no-print flex flex-wrap items-center justify-center gap-2.5 pt-1">
         <button
           type="button"
           data-testid="download-electronic-form-btn"
-          onClick={handleDownloadElectronicForm}
-          disabled={downloading}
-          className="scout-btn scout-btn-primary"
+          onClick={() => handleDownloadElectronicForm('pdf')}
+          disabled={downloading !== null}
+          className="scout-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white"
         >
-          {downloading ? (
+          {downloading === 'pdf' ? (
             <SpinnerIcon className="w-4 h-4 animate-spin shrink-0" />
           ) : (
             <DownloadIcon className="w-4 h-4 shrink-0" />
           )}
           <span>
-            {downloading
+            {downloading === 'pdf'
               ? isAr
-                ? 'جاري تجهيز الاستمارة...'
-                : 'Génération...'
+                ? 'جاري التحميل...'
+                : 'Préparation...'
               : isAr
-              ? 'تحميل الاستمارة الإلكترونية'
-              : 'Télécharger le formulaire'}
+              ? 'تحميل الاستمارة (PDF)'
+              : 'Télécharger (PDF)'}
           </span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="download-electronic-form-png-btn"
+          onClick={() => handleDownloadElectronicForm('png')}
+          disabled={downloading !== null}
+          className="scout-btn scout-btn-primary"
+        >
+          {downloading === 'png' ? (
+            <SpinnerIcon className="w-4 h-4 animate-spin shrink-0" />
+          ) : (
+            <DownloadIcon className="w-4 h-4 shrink-0" />
+          )}
+          <span>{isAr ? 'تحميل كصورة (PNG)' : 'Télécharger (PNG)'}</span>
         </button>
 
         <button
@@ -447,44 +445,21 @@ export function ReceiptCard({
           className="scout-btn scout-btn-navy"
         >
           <PrinterIcon className="w-4 h-4 shrink-0" />
-          <span>{isAr ? 'طباعة / PDF' : 'Imprimer / PDF'}</span>
+          <span>{isAr ? 'طباعة' : 'Imprimer'}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="scout-btn scout-btn-outline"
-        >
-          {copied ? (
-            <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-          ) : (
-            <CopyIcon className="w-4 h-4 shrink-0" />
-          )}
-          <span>{copied ? (isAr ? 'تم النسخ' : 'Copié') : isAr ? 'نسخ الرمز' : 'Copier'}</span>
-        </button>
-
-        <a
-          href={buildWhatsAppUrl(null, shareText)}
-          target="_blank"
-          rel="noreferrer"
-          className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white"
-        >
-          <WhatsAppIcon className="w-4 h-4 shrink-0" />
-          <span>{isAr ? 'مشاركة عبر واتساب' : 'Partager WhatsApp'}</span>
-        </a>
-
-        {onTrackClick && (
+        {showNavActions && onTrackClick && (
           <button
             type="button"
             onClick={onTrackClick}
             className="scout-btn scout-btn-outline"
           >
             <SearchIcon className="w-4 h-4 shrink-0" />
-            <span>{isAr ? 'تتبع طلبي الآن' : 'Suivre ma demande'}</span>
+            <span>{isAr ? 'تتبع طلبي' : 'Suivre ma demande'}</span>
           </button>
         )}
 
-        {onNewClick && (
+        {showNavActions && onNewClick && (
           <button
             type="button"
             onClick={onNewClick}

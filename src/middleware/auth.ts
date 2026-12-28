@@ -59,7 +59,12 @@ export const requireAdmin = async (
     return;
   }
 
-  // 2) Fallback: check Firebase ID token for verified ADMIN_EMAIL
+  // 2) Fallback: check Firebase ID token (3-segment JWT) for verified ADMIN_EMAIL
+  if (token.split('.').length !== 3) {
+    res.status(401).json({ error: 'Unauthorized: Invalid or expired session' });
+    return;
+  }
+
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     const email = decoded.email?.toLowerCase();
@@ -71,7 +76,7 @@ export const requireAdmin = async (
     req.user = decoded;
     next();
   } catch (error) {
-    console.error('Error verifying admin token:', error);
+    console.warn('Rejected invalid or expired Firebase admin token:', error instanceof Error ? error.message : error);
     res.status(401).json({ error: 'Unauthorized: Invalid or expired session' });
   }
 };

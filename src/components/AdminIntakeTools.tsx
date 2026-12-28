@@ -3,7 +3,10 @@ import {
   CheckCircleIcon,
   CheckIcon,
   CopyIcon,
+  DownloadIcon,
+  ImageFrameIcon,
   SendIcon,
+  SpinnerIcon,
   UserPlusIcon,
   WhatsAppIcon,
 } from './ScoutIcons';
@@ -24,6 +27,10 @@ import {
   statusDisplayName,
 } from '../utils/adminAnalytics';
 import { buildWhatsAppUrl } from '../utils/portalHelpers';
+import {
+  exportOfficialMessageCardA4Pdf,
+  exportOfficialMessageCardImage,
+} from '../utils/adminImageExport';
 
 interface AdminIntakeToolsProps {
   lang: Language;
@@ -56,6 +63,7 @@ export function AdminIntakeTools({
   const [messageDraft, setMessageDraft] = useState('');
   const [copiedReply, setCopiedReply] = useState(false);
   const [replyBusy, setReplyBusy] = useState(false);
+  const [msgImageBusy, setMsgImageBusy] = useState(false);
   const [replyFeedback, setReplyFeedback] = useState<string | null>(null);
 
   // Section 2: Quick Admin Walk-In Registration Form (helps enroll applicants on-site)
@@ -128,6 +136,50 @@ export function AdminIntakeTools({
     await navigator.clipboard?.writeText(messageDraft).catch(() => {});
     setCopiedReply(true);
     setTimeout(() => setCopiedReply(false), 1800);
+  };
+
+  const buildMessageParams = () => ({
+    lang,
+    filename: `osn-message-${activeReg?.trackingCode ?? 'template'}`,
+    subject: isAr ? activeTemplate.titleAr : activeTemplate.titleFr,
+    recipientName: activeReg?.fullName ?? (isAr ? 'ولي الأمر / المنخرط' : 'Adhérent / Tuteur'),
+    trackingCode: activeReg?.trackingCode ?? 'OSN-JS-2026',
+    statusLabel: activeReg
+      ? statusDisplayName(activeReg.status, lang)
+      : isAr
+      ? 'مراسلة رسمية'
+      : 'Message officiel',
+    messageBody: messageDraft.trim(),
+  });
+
+  const handleDownloadMessagePdf = async () => {
+    if (!messageDraft.trim() || msgImageBusy) return;
+    setMsgImageBusy(true);
+    try {
+      await exportOfficialMessageCardA4Pdf(buildMessageParams());
+      setReplyFeedback(
+        isAr
+          ? 'تم تحميل بطاقة المراسلة الرسمية (PDF).'
+          : 'Carte du message téléchargée en PDF.'
+      );
+    } finally {
+      setMsgImageBusy(false);
+    }
+  };
+
+  const handleDownloadMessageImage = async () => {
+    if (!messageDraft.trim() || msgImageBusy) return;
+    setMsgImageBusy(true);
+    try {
+      await exportOfficialMessageCardImage(buildMessageParams());
+      setReplyFeedback(
+        isAr
+          ? 'تم تحميل بطاقة المراسلة الرسمية كصورة عالية الدقة.'
+          : 'Carte du message téléchargée en image.'
+      );
+    } finally {
+      setMsgImageBusy(false);
+    }
   };
 
   const handleApplyReplyToFile = async (applyRecommendedStatus: boolean) => {
@@ -264,9 +316,9 @@ export function AdminIntakeTools({
           </button>
         </div>
 
-        <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="p-6 grid grid-cols-12 gap-6">
           {/* Template List + Recipient Select */}
-          <div className="lg:col-span-5 space-y-4">
+          <div className="col-span-5 space-y-4">
             <div>
               <label htmlFor="reply-member-select" className="scout-label">
                 {isAr ? '1. اختر المنخرط المستهدف' : '1. Sélectionner l’adhérent'}
@@ -326,7 +378,7 @@ export function AdminIntakeTools({
           </div>
 
           {/* Live Customizable Message & Action Bar */}
-          <div className="lg:col-span-7 flex flex-col gap-3.5">
+          <div className="col-span-7 flex flex-col gap-3.5">
             <label htmlFor="ready-reply-textarea" className="scout-label mb-0">
               {isAr
                 ? '3. معاينة وتخصيص نص الرسالة الجاهزة'
@@ -335,11 +387,61 @@ export function AdminIntakeTools({
             <textarea
               id="ready-reply-textarea"
               data-testid="ready-reply-textarea"
-              rows={6}
+              rows={5}
               value={messageDraft}
               onChange={(e) => setMessageDraft(e.target.value)}
-              className="scout-input min-h-[168px] py-3 leading-relaxed resize-y"
+              className="scout-input min-h-[140px] py-3 leading-relaxed resize-y"
             />
+
+            {/* Styled Official Electronic Message Preview Card */}
+            <div className="scout-message-card overflow-hidden">
+              <div className="scout-message-header px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-white">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src="/assets/aistudio/emblem_osn_opt.webp"
+                    alt="OSN"
+                    className="w-8 h-8 rounded-full bg-white p-0.5 object-contain shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[10.5px] font-bold text-amber-200 truncate">
+                      {isAr ? 'مراسلة إلكترونية رسمية — مندوبية جمعة سحيم' : 'Correspondance officielle — Jemaat Shaim'}
+                    </p>
+                    <p className="font-[var(--font-display)] font-extrabold text-[13px] leading-tight truncate">
+                      {isAr ? activeTemplate.titleAr : activeTemplate.titleFr}
+                    </p>
+                  </div>
+                </div>
+                <span className="font-[var(--font-mono)] text-[11px] bg-white/15 px-2.5 py-0.5 rounded-md text-amber-100 shrink-0" dir="ltr">
+                  {activeReg?.trackingCode ?? 'OSN-JS-2026'}
+                </span>
+              </div>
+              <div className="p-4 space-y-2.5 text-[12.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[#52657A] text-[11.5px] font-bold">
+                  <span>
+                    {isAr ? 'الموجّه إليه:' : 'Destinataire :'}{' '}
+                    <strong className="text-[#073B70]">
+                      {activeReg?.fullName ?? (isAr ? 'المنخرط / ولي الأمر' : 'Adhérent')}
+                    </strong>
+                  </span>
+                  {activeReg && (
+                    <span
+                      className={
+                        activeReg.status === 'approved'
+                          ? 'text-emerald-700'
+                          : activeReg.status === 'rejected'
+                          ? 'text-red-700'
+                          : 'text-[#C4550B]'
+                      }
+                    >
+                      {statusDisplayName(activeReg.status, lang)}
+                    </span>
+                  )}
+                </div>
+                <div className="scout-message-quote px-3.5 py-2.5 text-[12.5px] text-[#1E293B] leading-relaxed whitespace-pre-line max-h-[140px] overflow-y-auto">
+                  {messageDraft}
+                </div>
+              </div>
+            </div>
 
             {replyFeedback && (
               <ScoutAlert
@@ -356,7 +458,7 @@ export function AdminIntakeTools({
                 type="button"
                 data-testid="copy-ready-reply-btn"
                 onClick={handleCopyReply}
-                className="scout-btn scout-btn-outline min-h-[42px] px-4 text-[13px]"
+                className="scout-btn scout-btn-outline min-h-[40px] px-3.5 text-[12.5px]"
               >
                 {copiedReply ? (
                   <CheckIcon className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -370,19 +472,49 @@ export function AdminIntakeTools({
                       : 'Copié !'
                     : isAr
                     ? 'نسخ نص الرد'
-                    : 'Copier le message'}
+                    : 'Copier'}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="download-message-pdf-btn"
+                disabled={!messageDraft.trim() || msgImageBusy}
+                onClick={handleDownloadMessagePdf}
+                className="scout-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white min-h-[40px] px-3.5 text-[12.5px]"
+              >
+                {msgImageBusy ? (
+                  <SpinnerIcon className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <DownloadIcon className="w-4 h-4 shrink-0" />
+                )}
+                <span>PDF</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="download-message-png-btn"
+                disabled={!messageDraft.trim() || msgImageBusy}
+                onClick={handleDownloadMessageImage}
+                className="scout-btn bg-[#C4550B] hover:bg-[#A64608] text-white min-h-[40px] px-3.5 text-[12.5px]"
+              >
+                {msgImageBusy ? (
+                  <SpinnerIcon className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <ImageFrameIcon className="w-4 h-4 shrink-0" />
+                )}
+                <span>{isAr ? 'صورة' : 'Image'}</span>
               </button>
 
               <button
                 type="button"
                 disabled={!activeReg || replyBusy}
                 onClick={() => handleApplyReplyToFile(true)}
-                className="scout-btn scout-btn-navy min-h-[42px] px-4 text-[13px]"
+                className="scout-btn scout-btn-navy min-h-[40px] px-3.5 text-[12.5px]"
               >
                 <CheckCircleIcon className="w-4 h-4 shrink-0" />
                 <span>
-                  {isAr ? 'اعتماد الرد كملاحظة بالملف' : 'Enregistrer au dossier'}
+                  {isAr ? 'اعتماد الرد بالملف' : 'Enregistrer au dossier'}
                 </span>
               </button>
 
@@ -393,10 +525,10 @@ export function AdminIntakeTools({
                 )}
                 target="_blank"
                 rel="noreferrer"
-                className="scout-btn bg-[#16A34A] hover:bg-[#15803D] text-white min-h-[42px] px-4 text-[13px]"
+                className="scout-btn bg-[#16A34A] hover:bg-[#15803D] text-white min-h-[40px] px-3.5 text-[12.5px]"
               >
                 <WhatsAppIcon className="w-4 h-4 shrink-0" />
-                <span>{isAr ? 'إرسال عبر واتساب' : 'Envoyer par WhatsApp'}</span>
+                <span>{isAr ? 'إرسال عبر واتساب' : 'WhatsApp'}</span>
               </a>
             </div>
           </div>
@@ -404,12 +536,12 @@ export function AdminIntakeTools({
       </div>
 
       {/* Section B: Registration Workflow Assistance (Quick Walk-In Enrollment + Dossier Readiness Queue) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-12 gap-6 items-start">
         {/* Direct Admin Enrollment Desk */}
         <form
           data-testid="admin-walkin-enroll-form"
           onSubmit={handleQuickEnrollSubmit}
-          className="lg:col-span-7 bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-6 space-y-4"
+          className="col-span-7 bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-6 space-y-4"
         >
           <div className="border-b border-[var(--scout-border-subtle)] pb-3 flex items-center gap-2.5">
             <UserPlusIcon className="w-5 h-5 text-[#F47721] shrink-0" />
@@ -427,7 +559,7 @@ export function AdminIntakeTools({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-2 gap-3.5">
             <div>
               <label htmlFor="desk-fullname" className="scout-label">
                 {isAr ? 'الاسم الكامل *' : 'Nom complet *'}
@@ -598,7 +730,7 @@ export function AdminIntakeTools({
         {/* Dossier Readiness & Follow-up Queue */}
         <div
           data-testid="dossier-readiness-panel"
-          className="lg:col-span-5 bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-6 space-y-4"
+          className="col-span-5 bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-6 space-y-4"
         >
           <div className="border-b border-[var(--scout-border-subtle)] pb-3">
             <h3 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70]">

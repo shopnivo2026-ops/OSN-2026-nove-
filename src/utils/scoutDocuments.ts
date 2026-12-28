@@ -287,26 +287,29 @@ function loadImageSafe(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
-export async function renderScoutDocumentPngDataUrl(params: {
+export async function renderScoutDocumentCanvas(params: {
   title: string;
   subtitle: string;
   paragraphs: string[];
   signatures: [string, string];
   lang: Language;
   seasonYear?: string;
-}): Promise<string> {
+}): Promise<HTMLCanvasElement> {
   const { title, subtitle, paragraphs, signatures, lang, seasonYear = '2026' } = params;
   const isRtl = lang === 'ar';
   const width = 1240;
   const height = 1754;
+  // Scale up to crisp ISO A4 (1754 × 2480 px ≈ 212 DPI)
+  const scale = 1754 / 1240;
 
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Canvas 2D context unavailable');
   }
+  ctx.scale(scale, scale);
 
   // Crisp paper background
   ctx.fillStyle = '#FFFFFF';
@@ -459,19 +462,39 @@ export async function renderScoutDocumentPngDataUrl(params: {
     ctx.fillText(box.label, box.x + boxWidth / 2, boxY + 42);
   }
 
+  // Divider rule above footer
+  ctx.strokeStyle = '#D7E0EC';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(96, height - 106);
+  ctx.lineTo(width - 96, height - 106);
+  ctx.stroke();
+
   // Footer note
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#64748B';
-  ctx.font = '500 18px "Tajawal", "Plus Jakarta Sans", sans-serif';
+  ctx.fillStyle = '#52657A';
+  ctx.font = '600 18px "Tajawal", "Plus Jakarta Sans", sans-serif';
   ctx.fillText(
     isRtl
-      ? `وثيقة رسمية صادرة عن البوابة الإلكترونية لمنظمة الكشاف الوطني — مندوبية جمعة سحيم (${seasonYear})`
-      : `Document officiel délivré par le portail OSN — Délégation Jemaat Shaim (${seasonYear})`,
+      ? `منظمة الكشاف الوطني — مندوبية جمعة سحيم · دار الشباب جمعة سحيم، إقليم آسفي (${seasonYear})`
+      : `Organisation Scout National — Délégation Jemaat Shaim · Province de Safi (${seasonYear})`,
     width / 2,
-    height - 76
+    height - 72
   );
 
-  return canvas.toDataURL('image/png');
+  return canvas;
+}
+
+export async function renderScoutDocumentPngDataUrl(params: {
+  title: string;
+  subtitle: string;
+  paragraphs: string[];
+  signatures: [string, string];
+  lang: Language;
+  seasonYear?: string;
+}): Promise<string> {
+  const canvas = await renderScoutDocumentCanvas(params);
+  return canvas.toDataURL('image/png', 1.0);
 }
 
 export function triggerFileDownload(dataUrl: string, fileName: string): void {
@@ -626,22 +649,25 @@ function drawTruncatedText(
   ctx.fillText(`${out}...`, x, y);
 }
 
-export async function renderElectronicFormPngDataUrl(
+export async function renderElectronicFormCanvas(
   data: ElectronicFormData,
   lang: Language
-): Promise<string> {
+): Promise<HTMLCanvasElement> {
   const isRtl = lang === 'ar';
   const seasonYear = data.seasonYear?.trim() || '2026';
   const width = 1240;
   const height = 1754;
+  // Scale up to crisp ISO A4 (1754 × 2480 px ≈ 212 DPI)
+  const scale = 1754 / 1240;
 
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Canvas 2D context unavailable');
   }
+  ctx.scale(scale, scale);
 
   // White paper canvas
   ctx.fillStyle = '#FFFFFF';
@@ -1016,18 +1042,44 @@ export async function renderElectronicFormPngDataUrl(
     ctx.fillText(box.label, box.x + boxWidth / 2, boxY + 38);
   }
 
+  // Signature line inside each box
+  for (const box of sigBoxes) {
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(box.x + 80, boxY + 124);
+    ctx.lineTo(box.x + boxWidth - 80, boxY + 124);
+    ctx.stroke();
+  }
+
+  // Divider rule above footer
+  ctx.strokeStyle = '#D7E0EC';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(84, height - 106);
+  ctx.lineTo(width - 84, height - 106);
+  ctx.stroke();
+
   // Bottom Footer Line
   ctx.direction = isRtl ? 'rtl' : 'ltr';
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#64748B';
+  ctx.fillStyle = '#52657A';
   ctx.font = '600 17px "Tajawal", "Plus Jakarta Sans", sans-serif';
   ctx.fillText(
     isRtl
-      ? `استمارة إلكترونية رسمية صادرة عن البوابة الإلكترونية لمنظمة الكشاف الوطني — مندوبية جمعة سحيم (${seasonYear})`
-      : `Formulaire électronique officiel délivré par le portail OSN — Délégation Jemaat Shaim (${seasonYear})`,
+      ? `منظمة الكشاف الوطني — مندوبية جمعة سحيم · دار الشباب جمعة سحيم، إقليم آسفي (${seasonYear})`
+      : `Organisation Scout National — Délégation Jemaat Shaim · Province de Safi (${seasonYear})`,
     width / 2,
-    height - 76
+    height - 72
   );
 
-  return canvas.toDataURL('image/png');
+  return canvas;
+}
+
+export async function renderElectronicFormPngDataUrl(
+  data: ElectronicFormData,
+  lang: Language
+): Promise<string> {
+  const canvas = await renderElectronicFormCanvas(data, lang);
+  return canvas.toDataURL('image/png', 1.0);
 }

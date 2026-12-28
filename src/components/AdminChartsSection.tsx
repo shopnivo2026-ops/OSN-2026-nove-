@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import type { Language } from '../types/scout';
 import type { ChartSlice, RegistrationAnalytics } from '../utils/adminAnalytics';
+import {
+  exportOfficialDocumentA4Pdf,
+  exportOfficialDocumentImage,
+  type OfficialImageDocumentSpec,
+} from '../utils/adminImageExport';
+import { DownloadIcon, ImageFrameIcon, SpinnerIcon } from './ScoutIcons';
 
 interface AdminChartsSectionProps {
   lang: Language;
@@ -57,7 +63,7 @@ function DonutChartPanel({
         <p className="text-[12.5px] text-[var(--scout-text-muted)] mt-0.5">{subtitle}</p>
       </div>
 
-      <div className="flex flex-col md:flex-row items-center gap-6">
+      <div className="flex flex-row items-center gap-6">
         <div className="relative shrink-0 w-[210px] h-[210px] flex items-center justify-center">
           <svg
             viewBox={`0 0 ${size} ${size}`}
@@ -152,14 +158,134 @@ function DonutChartPanel({
 export function AdminChartsSection({ lang, analytics }: AdminChartsSectionProps) {
   const isAr = lang === 'ar';
   const [barMode, setBarMode] = useState<'troop' | 'stage'>('troop');
+  const [imageBusy, setImageBusy] = useState(false);
 
   const bars = barMode === 'troop' ? analytics.troopBars : analytics.stageSlices;
   const maxBarCount = Math.max(1, ...bars.map((b) => b.count));
 
+  const buildAnalyticsSpec = (): OfficialImageDocumentSpec => {
+    const stageHeaders = isAr
+      ? ['#', 'المرحلة / الفوج', 'النوع', 'العدد', 'النسبة المئوية']
+      : ['#', 'Branche / Groupe', 'Catégorie', 'Effectif', 'Pourcentage'];
+    const rows: Array<Array<string | number>> = [];
+    let rowNum = 1;
+    for (const st of analytics.stageSlices) {
+      rows.push([
+        rowNum++,
+        isAr ? st.labelAr : st.labelFr,
+        isAr ? 'مرحلة كشفية' : 'Branche',
+        st.count,
+        `${st.percentage}%`,
+      ]);
+    }
+    for (const tr of analytics.troopBars) {
+      rows.push([
+        rowNum++,
+        isAr ? tr.labelAr : tr.labelFr,
+        isAr ? 'فوج كشفي' : 'Groupe',
+        tr.count,
+        `${tr.percentage}%`,
+      ]);
+    }
+
+    return {
+      lang,
+      filename: `osn-analytics-summary-${new Date().toISOString().slice(0, 10)}`,
+      orientation: 'portrait',
+      title: isAr
+        ? 'الملخص الإحصائي العام للانخراطات والأنشطة'
+        : 'Synthèse statistique officielle des adhésions',
+      subtitle: isAr
+        ? 'توزيع المنخرطين حسب الحالة والمراحل والأفواج الكشفية'
+        : 'Répartition par statut, branche et groupe scout',
+      metaLine: isAr
+        ? `الأفواج النشطة: ${analytics.activeTroopsCount} · ملفات مكتملة: ${analytics.completeFiles} من ${analytics.total}`
+        : `Groupes actifs : ${analytics.activeTroopsCount} · Dossiers complets : ${analytics.completeFiles}/${analytics.total}`,
+      metrics: [
+        { label: isAr ? 'الإجمالي' : 'Total', value: analytics.total, tone: 'navy' },
+        { label: isAr ? 'مقبول' : 'Approuvés', value: analytics.approved, tone: 'emerald' },
+        { label: isAr ? 'قيد المراجعة' : 'En attente', value: analytics.pending, tone: 'orange' },
+        { label: isAr ? 'نسبة القبول' : 'Taux', value: `${analytics.approvalRate}%`, tone: 'navy' },
+      ],
+      table: {
+        headers: stageHeaders,
+        rows,
+        colWeights: [0.45, 2.1, 1.15, 0.85, 0.95],
+      },
+      signatures: isAr
+        ? ['توقيع الكاتب العام', 'إمضاء وخاتم مندوب جمعة سحيم']
+        : ['Signature du Secrétaire général', 'Cachet et signature du Délégué'],
+    };
+  };
+
+  const handleDownloadAnalyticsPdf = async () => {
+    if (imageBusy) return;
+    setImageBusy(true);
+    try {
+      await exportOfficialDocumentA4Pdf(buildAnalyticsSpec());
+    } finally {
+      setImageBusy(false);
+    }
+  };
+
+  const handleDownloadAnalyticsImage = async () => {
+    if (imageBusy) return;
+    setImageBusy(true);
+    try {
+      await exportOfficialDocumentImage(buildAnalyticsSpec());
+    } finally {
+      setImageBusy(false);
+    }
+  };
+
   return (
     <div data-testid="admin-charts-section" className="space-y-6">
+      {/* Analytics Actions Bar */}
+      <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70]">
+            {isAr ? 'مؤشرات الأداء والمبيانات التفاعلية' : 'Indicateurs et graphiques analytiques'}
+          </h2>
+          <p className="text-[12.5px] text-[var(--scout-text-muted)]">
+            {isAr
+              ? 'ملخص فوري لحالات الانخراط وتوزيع المراحل والأفواج قابل للتنزيل (PDF / صورة).'
+              : 'Synthèse exportable en PDF ou en image.'}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="export-pdf-analytics-btn"
+            onClick={handleDownloadAnalyticsPdf}
+            disabled={imageBusy}
+            className="scout-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white min-h-[40px] px-4 text-[12.5px]"
+          >
+            {imageBusy ? (
+              <SpinnerIcon className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <DownloadIcon className="w-4 h-4 shrink-0" />
+            )}
+            <span>PDF</span>
+          </button>
+          <button
+            type="button"
+            data-testid="export-png-analytics-btn"
+            onClick={handleDownloadAnalyticsImage}
+            disabled={imageBusy}
+            className="scout-btn bg-[#C4550B] hover:bg-[#A64608] text-white min-h-[40px] px-4 text-[12.5px]"
+          >
+            {imageBusy ? (
+              <SpinnerIcon className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <ImageFrameIcon className="w-4 h-4 shrink-0" />
+            )}
+            <span>{isAr ? 'صورة' : 'Image'}</span>
+          </button>
+        </div>
+      </div>
+
       {/* KPI Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-4 gap-4">
         <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-md)] p-5">
           <p className="text-[12px] font-bold text-[var(--scout-text-muted)]">
             {isAr ? 'إجمالي طلبات الانخراط' : 'Total des demandes'}
@@ -216,7 +342,7 @@ export function AdminChartsSection({ lang, analytics }: AdminChartsSectionProps)
       </div>
 
       {/* Two Donut Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-2 gap-5">
         <DonutChartPanel
           testId="donut-chart-status"
           lang={lang}

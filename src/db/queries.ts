@@ -1,11 +1,14 @@
 import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { db, getDbErrorCode, isTransientDbError } from './index.ts';
 import {
+  adminCollections,
   adminCredentials,
   delegationMedia,
   delegationSettings,
   delegationStats,
   memberCredentials,
+  portalActivities,
+  portalNews,
   registrations,
   scoutOpinions,
   users,
@@ -14,10 +17,13 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SITE_IMAGES,
   DEFAULT_STATS,
+  type ActivityCategory,
   type ApplicationStatus,
   type DelegationSettings,
   type DelegationStats,
   type OpinionsSummary,
+  type PortalActivityRecord,
+  type PortalNewsRecord,
   type RegistrationPayload,
   type RegistrationRecord,
   type ScoutOpinionRecord,
@@ -147,6 +153,47 @@ export async function upsertAdminCredential(username: string, passwordHash: stri
       });
     return rows[0];
   });
+}
+
+export async function listAdminCredentials(): Promise<
+  Array<{ username: string; role: string; updatedAtMs: number }>
+> {
+  return withDbRetry('listAdminCredentials', async () => {
+    const rows = await db
+      .select({
+        username: adminCredentials.username,
+        role: adminCredentials.role,
+        updatedAt: adminCredentials.updatedAt,
+      })
+      .from(adminCredentials)
+      .orderBy(adminCredentials.username);
+    return rows.map((r) => ({
+      username: r.username,
+      role: r.role,
+      updatedAtMs: r.updatedAt.getTime(),
+    }));
+  });
+}
+
+export async function deleteAdminCredentialIfNotLast(
+  username: string
+): Promise<'deleted' | 'not_found' | 'last_admin'> {
+  return withDbRetry('deleteAdminCredentialIfNotLast', () =>
+    db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(948272)`);
+      const all = await tx
+        .select({ username: adminCredentials.username })
+        .from(adminCredentials);
+      if (!all.some((a) => a.username === username)) {
+        return 'not_found' as const;
+      }
+      if (all.length <= 1) {
+        return 'last_admin' as const;
+      }
+      await tx.delete(adminCredentials).where(eq(adminCredentials.username, username));
+      return 'deleted' as const;
+    })
+  );
 }
 
 export async function getPublicStats(): Promise<DelegationStats> {
@@ -506,6 +553,10 @@ export async function resetAdminDataPreservingSettingsAndMedia(): Promise<Delega
     db.transaction(async (tx) => {
       await tx.delete(memberCredentials);
       await tx.delete(registrations);
+      await tx.delete(scoutOpinions);
+      await tx.delete(portalActivities);
+      await tx.delete(portalNews);
+      await tx.delete(adminCollections);
 
       const existingStats = await tx
         .select({ seasonYear: delegationStats.seasonYear })
@@ -741,3 +792,330 @@ export async function deleteMemberCredential(username: string) {
     return rows[0]?.username ?? null;
   });
 }
+
+function mapPortalActivityRow(row: typeof portalActivities.$inferSelect): PortalActivityRecord {
+  const safeImg =
+    row.imageUrl && isSafeImageUrlOrDataUrl(row.imageUrl) ? row.imageUrl : undefined;
+  return {
+    id: row.id,
+    titleAr: row.titleAr,
+    titleFr: row.titleFr || row.titleAr,
+    descriptionAr: row.descriptionAr,
+    descriptionFr: row.descriptionFr || row.descriptionAr,
+    category: (['camp', 'community', 'training', 'cultural'].includes(row.category)
+      ? row.category
+      : 'camp') as ActivityCategory,
+    date: row.activityDate,
+    locationAr: row.locationAr,
+    locationFr: row.locationFr || row.locationAr,
+    imageUrl: safeImg,
+    participantsCount: row.participantsCount,
+    createdAtMs: row.createdAt.getTime(),
+    updatedAtMs: row.updatedAt.getTime(),
+  };
+}
+
+export async function listPortalActivities(limitCount = 60): Promise<PortalActivityRecord[]> {
+  return withDbRetry('listPortalActivities', async () => {
+    const rows = await db
+      .select()
+      .from(portalActivities)
+      .orderBy(desc(portalActivities.createdAt), desc(portalActivities.id))
+      .limit(limitCount);
+    return rows.map(mapPortalActivityRow);
+  });
+}
+
+export interface PortalActivityInput {
+  titleAr: string;
+  titleFr?: string;
+  descriptionAr: string;
+  descriptionFr?: string;
+  category: ActivityCategory;
+  date?: string;
+  locationAr?: string;
+  locationFr?: string;
+  imageUrl?: string | null;
+  participantsCount?: number;
+}
+
+export async function insertPortalActivity(
+  input: PortalActivityInput
+): Promise<PortalActivityRecord> {
+  const cleanImage = input.imageUrl ? input.imageUrl.trim() : '';
+  if (cleanImage && !isSafeImageUrlOrDataUrl(cleanImage)) {
+    throw new Error('Invalid image URL or image exceeds maximum size (240KB).');
+  }
+  const count = Number.isFinite(input.participantsCount)
+    ? Math.max(0, Math.min(100_000, Math.round(Number(input.participantsCount))))
+    : 0;
+  return withDbRetry('insertPortalActivity', async () => {
+    const rows = await db
+      .insert(portalActivities)
+      .values({
+        titleAr: input.titleAr.trim().slice(0, 140),
+        titleFr: (input.titleFr ?? '').trim().slice(0, 140),
+        descriptionAr: input.descriptionAr.trim().slice(0, 1200),
+        descriptionFr: (input.descriptionFr ?? '').trim().slice(0, 1200),
+        category: input.category,
+        activityDate: (input.date ?? '').trim().slice(0, 32),
+        locationAr: (input.locationAr ?? '').trim().slice(0, 120),
+        locationFr: (input.locationFr ?? '').trim().slice(0, 120),
+        imageUrl: cleanImage || null,
+        participantsCount: count,
+        updatedAt: new Date(),
+      })
+      .returning();
+    return mapPortalActivityRow(rows[0]);
+  });
+}
+
+export async function updatePortalActivityById(
+  id: number,
+  input: PortalActivityInput
+): Promise<PortalActivityRecord | null> {
+  const cleanImage = input.imageUrl ? input.imageUrl.trim() : '';
+  if (cleanImage && !isSafeImageUrlOrDataUrl(cleanImage)) {
+    throw new Error('Invalid image URL or image exceeds maximum size (240KB).');
+  }
+  const count = Number.isFinite(input.participantsCount)
+    ? Math.max(0, Math.min(100_000, Math.round(Number(input.participantsCount))))
+    : 0;
+  return withDbRetry('updatePortalActivityById', async () => {
+    const rows = await db
+      .update(portalActivities)
+      .set({
+        titleAr: input.titleAr.trim().slice(0, 140),
+        titleFr: (input.titleFr ?? '').trim().slice(0, 140),
+        descriptionAr: input.descriptionAr.trim().slice(0, 1200),
+        descriptionFr: (input.descriptionFr ?? '').trim().slice(0, 1200),
+        category: input.category,
+        activityDate: (input.date ?? '').trim().slice(0, 32),
+        locationAr: (input.locationAr ?? '').trim().slice(0, 120),
+        locationFr: (input.locationFr ?? '').trim().slice(0, 120),
+        imageUrl: cleanImage || null,
+        participantsCount: count,
+        updatedAt: new Date(),
+      })
+      .where(eq(portalActivities.id, id))
+      .returning();
+    return rows[0] ? mapPortalActivityRow(rows[0]) : null;
+  });
+}
+
+export async function deletePortalActivityById(id: number): Promise<number | null> {
+  return withDbRetry('deletePortalActivityById', async () => {
+    const rows = await db
+      .delete(portalActivities)
+      .where(eq(portalActivities.id, id))
+      .returning({ id: portalActivities.id });
+    return rows[0]?.id ?? null;
+  });
+}
+
+function mapPortalNewsRow(row: typeof portalNews.$inferSelect): PortalNewsRecord {
+  const safeImg =
+    row.imageUrl && isSafeImageUrlOrDataUrl(row.imageUrl) ? row.imageUrl : undefined;
+  return {
+    id: row.id,
+    tagAr: row.tagAr,
+    tagFr: row.tagFr || row.tagAr,
+    titleAr: row.titleAr,
+    titleFr: row.titleFr || row.titleAr,
+    summaryAr: row.summaryAr,
+    summaryFr: row.summaryFr || row.summaryAr,
+    dateLabel: row.dateLabel,
+    imageUrl: safeImg,
+    isCta: row.isCta,
+    isPublished: row.isPublished,
+    createdAtMs: row.createdAt.getTime(),
+    updatedAtMs: row.updatedAt.getTime(),
+  };
+}
+
+export async function listPortalNews(options?: {
+  publishedOnly?: boolean;
+  limitCount?: number;
+}): Promise<PortalNewsRecord[]> {
+  const limitCount = options?.limitCount ?? 50;
+  return withDbRetry('listPortalNews', async () => {
+    const baseQuery = db.select().from(portalNews);
+    const rows = options?.publishedOnly
+      ? await baseQuery
+          .where(eq(portalNews.isPublished, true))
+          .orderBy(desc(portalNews.createdAt), desc(portalNews.id))
+          .limit(limitCount)
+      : await baseQuery
+          .orderBy(desc(portalNews.createdAt), desc(portalNews.id))
+          .limit(limitCount);
+    return rows.map(mapPortalNewsRow);
+  });
+}
+
+export interface PortalNewsInput {
+  tagAr?: string;
+  tagFr?: string;
+  titleAr: string;
+  titleFr?: string;
+  summaryAr: string;
+  summaryFr?: string;
+  dateLabel?: string;
+  imageUrl?: string | null;
+  isCta?: boolean;
+  isPublished?: boolean;
+}
+
+export async function insertPortalNews(input: PortalNewsInput): Promise<PortalNewsRecord> {
+  const cleanImage = input.imageUrl ? input.imageUrl.trim() : '';
+  if (cleanImage && !isSafeImageUrlOrDataUrl(cleanImage)) {
+    throw new Error('Invalid image URL or image exceeds maximum size (240KB).');
+  }
+  return withDbRetry('insertPortalNews', async () => {
+    const rows = await db
+      .insert(portalNews)
+      .values({
+        tagAr: (input.tagAr ?? '').trim().slice(0, 60) || 'إعلان رسمي',
+        tagFr: (input.tagFr ?? '').trim().slice(0, 60) || 'Annonce officielle',
+        titleAr: input.titleAr.trim().slice(0, 160),
+        titleFr: (input.titleFr ?? '').trim().slice(0, 160),
+        summaryAr: input.summaryAr.trim().slice(0, 1200),
+        summaryFr: (input.summaryFr ?? '').trim().slice(0, 1200),
+        dateLabel: (input.dateLabel ?? '').trim().slice(0, 32) || String(new Date().getFullYear()),
+        imageUrl: cleanImage || null,
+        isCta: Boolean(input.isCta),
+        isPublished: input.isPublished !== false,
+        updatedAt: new Date(),
+      })
+      .returning();
+    return mapPortalNewsRow(rows[0]);
+  });
+}
+
+export async function updatePortalNewsById(
+  id: number,
+  input: PortalNewsInput
+): Promise<PortalNewsRecord | null> {
+  const cleanImage = input.imageUrl ? input.imageUrl.trim() : '';
+  if (cleanImage && !isSafeImageUrlOrDataUrl(cleanImage)) {
+    throw new Error('Invalid image URL or image exceeds maximum size (240KB).');
+  }
+  return withDbRetry('updatePortalNewsById', async () => {
+    const rows = await db
+      .update(portalNews)
+      .set({
+        tagAr: (input.tagAr ?? '').trim().slice(0, 60) || 'إعلان رسمي',
+        tagFr: (input.tagFr ?? '').trim().slice(0, 60) || 'Annonce officielle',
+        titleAr: input.titleAr.trim().slice(0, 160),
+        titleFr: (input.titleFr ?? '').trim().slice(0, 160),
+        summaryAr: input.summaryAr.trim().slice(0, 1200),
+        summaryFr: (input.summaryFr ?? '').trim().slice(0, 1200),
+        dateLabel: (input.dateLabel ?? '').trim().slice(0, 32) || String(new Date().getFullYear()),
+        imageUrl: cleanImage || null,
+        isCta: Boolean(input.isCta),
+        isPublished: input.isPublished !== false,
+        updatedAt: new Date(),
+      })
+      .where(eq(portalNews.id, id))
+      .returning();
+    return rows[0] ? mapPortalNewsRow(rows[0]) : null;
+  });
+}
+
+export async function deletePortalNewsById(id: number): Promise<number | null> {
+  return withDbRetry('deletePortalNewsById', async () => {
+    const rows = await db
+      .delete(portalNews)
+      .where(eq(portalNews.id, id))
+      .returning({ id: portalNews.id });
+    return rows[0]?.id ?? null;
+  });
+}
+
+export const ADMIN_COLLECTION_KEYS = [
+  'planned_activities',
+  'tech_sheets',
+  'authority_notices',
+  'camps',
+  'attendance_sessions',
+  'financial_ledger',
+  'literary_report',
+  'board_members',
+  'partners',
+] as const;
+
+export type AdminCollectionKey = (typeof ADMIN_COLLECTION_KEYS)[number];
+
+const ADMIN_COLLECTION_KEY_SET = new Set<string>(ADMIN_COLLECTION_KEYS);
+
+export function isValidAdminCollectionKey(raw: string): raw is AdminCollectionKey {
+  return ADMIN_COLLECTION_KEY_SET.has(raw);
+}
+
+const MAX_ADMIN_COLLECTION_BYTES = 1_500_000;
+
+export async function getAdminCollection<T = unknown>(
+  key: AdminCollectionKey
+): Promise<{ data: T | null; updatedAtMs: number | null }> {
+  return withDbRetry(`getAdminCollection:${key}`, async () => {
+    const rows = await db
+      .select()
+      .from(adminCollections)
+      .where(eq(adminCollections.collectionKey, key))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return { data: null, updatedAtMs: null };
+    try {
+      return {
+        data: JSON.parse(row.payloadJson) as T,
+        updatedAtMs: row.updatedAt.getTime(),
+      };
+    } catch {
+      return { data: null, updatedAtMs: row.updatedAt.getTime() };
+    }
+  });
+}
+
+export async function listAllAdminCollections(): Promise<Record<string, unknown>> {
+  return withDbRetry('listAllAdminCollections', async () => {
+    const rows = await db.select().from(adminCollections);
+    const result: Record<string, unknown> = {};
+    for (const row of rows) {
+      if (!ADMIN_COLLECTION_KEY_SET.has(row.collectionKey)) continue;
+      try {
+        result[row.collectionKey] = JSON.parse(row.payloadJson);
+      } catch {
+        // Skip corrupted entries safely
+      }
+    }
+    return result;
+  });
+}
+
+export async function upsertAdminCollection(
+  key: AdminCollectionKey,
+  data: unknown
+): Promise<{ key: AdminCollectionKey; updatedAtMs: number }> {
+  const serialized = JSON.stringify(data);
+  if (!serialized || serialized.length > MAX_ADMIN_COLLECTION_BYTES) {
+    throw new Error('Collection payload exceeds maximum allowed size.');
+  }
+  const now = new Date();
+  return withDbRetry(`upsertAdminCollection:${key}`, async () => {
+    await db
+      .insert(adminCollections)
+      .values({
+        collectionKey: key,
+        payloadJson: serialized,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: adminCollections.collectionKey,
+        set: {
+          payloadJson: serialized,
+          updatedAt: now,
+        },
+      });
+    return { key, updatedAtMs: now.getTime() };
+  });
+}
+
