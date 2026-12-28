@@ -1,0 +1,34 @@
+{
+  "id": "/admin-app",
+  "name": "منظمة الكشاف الوطني — الإدارة والمنخرطين",
+  "short_name": "الكشاف إدارة",
+  "description": "التطبيق الخاص بإدارة منظمة الكشاف الوطني وبوابة المنخرطين — مندوبية جمعة سحيم",
+  "theme_color": "#073B70",
+  "background_color": "#F3F6FA",
+  "display": "standalone",
+  "orientation": "any",
+  "dir": "rtl",
+  "lang": "ar",
+  "start_url": "/?view=admin&app=admin",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

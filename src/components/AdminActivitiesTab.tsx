@@ -812,99 +812,126 @@ export function AdminActivitiesTab({ lang, seasonYear = '2026' }: AdminActivitie
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4">
-              {filteredActivities.map((act) => (
-                <div
-                  key={act.id}
-                  className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-5 flex flex-col justify-between gap-4 hover:border-[#8EA6C2] transition-colors"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-[11.5px] font-bold text-[#52657A] bg-[#F1F5F9] border border-[#CBD5E1] px-2 py-0.5 rounded-md" dir="ltr">
-                          {act.refCode}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-md border text-[11.5px] font-bold ${categoryBadgeClasses(act.category)}`}>
-                          {plannedCategoryLabel(act.category, lang)}
-                        </span>
-                        <AdminStageBadge stage={act.stage} lang={lang} />
-                        <span className={`px-2 py-0.5 rounded-md border text-[11.5px] font-bold ${statusBadgeClasses(act.status)}`}>
-                          {plannedStatusLabel(act.status, lang)}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => openEditActivity(act)}
-                          aria-label={isAr ? 'تعديل النشاط' : 'Modifier'}
-                          className="w-8 h-8 rounded-md text-[#52657A] hover:text-[#073B70] hover:bg-[#F3F6FA] flex items-center justify-center cursor-pointer"
-                        >
-                          <PencilIcon className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActivities((prev) => prev.filter((x) => x.id !== act.id));
-                            showNotice(isAr ? 'تم حذف النشاط من البرنامج.' : 'Activité supprimée.');
-                          }}
-                          aria-label={isAr ? 'حذف النشاط' : 'Supprimer'}
-                          className="w-8 h-8 rounded-md text-[#52657A] hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
-                        >
-                          <TrashIcon className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <h3 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70] leading-snug">
-                        {act.titleAr}
-                      </h3>
-                      <p className="text-[12.5px] text-[#52657A] mt-1 leading-relaxed">{act.summary}</p>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--scout-border-subtle)] text-[12.5px]">
-                      <div className="bg-[#F8FAFC] border border-[#E2EBF4] rounded-md px-2.5 py-1.5">
-                        <span className="block text-[11px] font-semibold text-[#64748B]">{isAr ? 'التاريخ والوقت' : 'Date & heure'}</span>
-                        <span className="font-bold text-[#073B70] tabular-nums" dir="ltr">{act.date} · {act.startTime}–{act.endTime}</span>
-                      </div>
-                      <div className="bg-[#F8FAFC] border border-[#E2EBF4] rounded-md px-2.5 py-1.5">
-                        <span className="block text-[11px] font-semibold text-[#64748B]">{isAr ? 'المكان' : 'Lieu'}</span>
-                        <span className="font-bold text-[#073B70] truncate block">{act.location}</span>
-                      </div>
-                      <div className="bg-[#F8FAFC] border border-[#E2EBF4] rounded-md px-2.5 py-1.5">
-                        <span className="block text-[11px] font-semibold text-[#64748B]">{isAr ? 'الفوج / القائد المشرف' : 'Groupe / Chef'}</span>
-                        <span className="font-bold text-[#243B53] truncate block">{act.supervisorName || act.troop}</span>
-                      </div>
-                      <div className="bg-[#F8FAFC] border border-[#E2EBF4] rounded-md px-2.5 py-1.5">
-                        <span className="block text-[11px] font-semibold text-[#64748B]">{isAr ? 'العدد / الميزانية' : 'Effectif / Budget'}</span>
-                        <span className="font-bold text-[#C4550B] tabular-nums">
-                          {act.expectedCount} {isAr ? 'مشارك' : 'part.'} · {act.budgetMad.toLocaleString('en-US')} {isAr ? 'د.م' : 'MAD'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Direct bridges to official documents */}
-                  <div className="pt-3 border-t border-[var(--scout-border-subtle)] flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openCreateTechSheet(act)}
-                      className="scout-btn scout-btn-outline flex-1 min-h-[38px] px-3 text-[12px]"
-                    >
-                      <ClipboardListIcon className="w-3.5 h-3.5 text-[#073B70] shrink-0" />
-                      <span>{isAr ? 'إعداد البطاقة التقنية' : 'Fiche technique'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openCreateNotice(act)}
-                      className="scout-btn scout-btn-navy flex-1 min-h-[38px] px-3 text-[12px]"
-                    >
-                      <LandmarkIcon className="w-3.5 h-3.5 text-[#FDBA74] shrink-0" />
-                      <span>{isAr ? 'إخبار إلى السلطة' : 'Avis à l’autorité'}</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
+            <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[12.5px]">
+                  <thead>
+                    <tr className="bg-[#073B70] text-white text-start">
+                      <th className="px-3 py-3 font-extrabold text-center w-10 border-b border-[#062F5A]">#</th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'المرجع' : 'Réf.'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'النشاط / التدريب' : 'Intitulé'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'الصنف والمرحلة' : 'Catégorie & branche'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'التاريخ والمكان' : 'Date & lieu'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'الإشراف والميزانية' : 'Encadrement & budget'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'الحالة' : 'Statut'}
+                      </th>
+                      <th className="no-print px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'الإجراءات' : 'Actions'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredActivities.map((act, idx) => (
+                      <tr
+                        key={act.id}
+                        className={`border-b border-[#E2E8F0] transition-colors ${
+                          idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'
+                        } hover:bg-[#EFF5FC]`}
+                      >
+                        <td className="px-3 py-2.5 text-center font-bold text-[#64748B] tabular-nums border-e border-[#E2E8F0]">
+                          {idx + 1}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono font-bold text-[#073B70] border-e border-[#E2E8F0] whitespace-nowrap">
+                          <span dir="ltr">{act.refCode}</span>
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] min-w-[200px]">
+                          <p className="font-extrabold text-[#073B70] leading-snug">{act.titleAr}</p>
+                          {act.summary && (
+                            <p className="text-[11px] text-[#52657A] line-clamp-1 mt-0.5">{act.summary}</p>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-1">
+                            <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${categoryBadgeClasses(act.category)}`}>
+                              {plannedCategoryLabel(act.category, lang)}
+                            </span>
+                            <AdminStageBadge stage={act.stage} lang={lang} />
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                          <p className="font-bold text-[#073B70] tabular-nums" dir="ltr">
+                            {act.date} · {act.startTime}–{act.endTime}
+                          </p>
+                          <p className="text-[11.5px] text-[#52657A]">{act.location}</p>
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                          <p className="font-bold text-[#243B53]">{act.supervisorName || act.troop}</p>
+                          <p className="text-[11.5px] font-bold text-[#C4550B] tabular-nums">
+                            {act.expectedCount} {isAr ? 'مشارك' : 'part.'} · {act.budgetMad.toLocaleString('en-US')} {isAr ? 'د.م' : 'MAD'}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5 text-center border-e border-[#E2E8F0] whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusBadgeClasses(act.status)}`}>
+                            {plannedStatusLabel(act.status, lang)}
+                          </span>
+                        </td>
+                        <td className="no-print px-3 py-2.5">
+                          <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openCreateTechSheet(act)}
+                              title={isAr ? 'إعداد البطاقة التقنية' : 'Fiche technique'}
+                              className="scout-btn scout-btn-outline min-h-[32px] px-2 text-[11px]"
+                            >
+                              <ClipboardListIcon className="w-3.5 h-3.5 text-[#073B70] shrink-0" />
+                              <span>{isAr ? 'بطاقة تقنية' : 'Fiche'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openCreateNotice(act)}
+                              title={isAr ? 'إخبار إلى السلطة' : 'Avis à l’autorité'}
+                              className="scout-btn scout-btn-navy min-h-[32px] px-2 text-[11px]"
+                            >
+                              <LandmarkIcon className="w-3.5 h-3.5 text-[#FDBA74] shrink-0" />
+                              <span>{isAr ? 'إخبار' : 'Avis'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditActivity(act)}
+                              aria-label={isAr ? 'تعديل النشاط' : 'Modifier'}
+                              className="w-8 h-8 rounded-md border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center cursor-pointer"
+                            >
+                              <PencilIcon className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActivities((prev) => prev.filter((x) => x.id !== act.id));
+                                showNotice(isAr ? 'تم حذف النشاط من البرنامج.' : 'Activité supprimée.');
+                              }}
+                              aria-label={isAr ? 'حذف النشاط' : 'Supprimer'}
+                              className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                            >
+                              <TrashIcon className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -924,106 +951,136 @@ export function AdminActivitiesTab({ lang, seasonYear = '2026' }: AdminActivitie
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4">
-              {techSheets.map((sheet) => (
-                <div
-                  key={sheet.id}
-                  className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-5 flex flex-col justify-between gap-4"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-[11.5px] font-bold text-[#52657A] bg-[#F1F5F9] border border-[#CBD5E1] px-2 py-0.5 rounded-md" dir="ltr">
-                          {sheet.refCode}
-                        </span>
-                        <AdminStageBadge stage={sheet.stage} lang={lang} />
-                        <span className={`px-2 py-0.5 rounded-md border text-[11.5px] font-bold ${categoryBadgeClasses(sheet.category)}`}>
-                          {plannedCategoryLabel(sheet.category, lang)}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => openEditTechSheet(sheet)}
-                          aria-label={isAr ? 'تعديل البطاقة التقنية' : 'Modifier'}
-                          className="w-8 h-8 rounded-md text-[#52657A] hover:text-[#073B70] hover:bg-[#F3F6FA] flex items-center justify-center cursor-pointer"
-                        >
-                          <PencilIcon className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTechSheets((prev) => prev.filter((x) => x.id !== sheet.id));
-                            showNotice(isAr ? 'تم حذف البطاقة التقنية.' : 'Fiche supprimée.');
-                          }}
-                          aria-label={isAr ? 'حذف البطاقة التقنية' : 'Supprimer'}
-                          className="w-8 h-8 rounded-md text-[#52657A] hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
-                        >
-                          <TrashIcon className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <h3 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70] leading-snug">
-                      {sheet.activityTitle}
-                    </h3>
-                    <p className="text-[12.5px] text-[#52657A]">
-                      {sheet.troop} · {sheet.location} · <span className="tabular-nums" dir="ltr">{sheet.date}</span>
-                    </p>
-                    <p className="text-[12.5px] text-[#243B53] bg-[#F8FAFC] border border-[#E2EBF4] rounded-md px-3 py-2 line-clamp-2 whitespace-pre-line">
-                      {sheet.objectives || (isAr ? 'أهداف تربوية وتكوينية مسطرة.' : 'Objectifs pédagogiques définis.')}
-                    </p>
-                    <p className="text-[12px] font-bold text-[#52657A] tabular-nums">
-                      {isAr
-                        ? `الفقرات المجدولة: ${sheet.scheduleRows.length} · المشاركون: ${sheet.expectedCount} · المدة: ${sheet.duration}`
-                        : `Séquences : ${sheet.scheduleRows.length} · Participants : ${sheet.expectedCount}`}
-                    </p>
-                  </div>
-
-                  <div className="pt-3 border-t border-[var(--scout-border-subtle)] flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewSheet(sheet)}
-                      className="scout-btn scout-btn-outline flex-1 min-h-[38px] px-3 text-[12px]"
-                    >
-                      <EyeIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? 'معاينة' : 'Aperçu'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exportBusy}
-                      onClick={() => runExport(() => exportOfficialDocumentA4Pdf(buildTechSheetImageSpec(sheet, lang)))}
-                      className="scout-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white min-h-[38px] px-3 text-[12px]"
-                    >
-                      <DownloadIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>PDF</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exportBusy}
-                      onClick={() => runExport(async () => { await exportOfficialDocumentImage(buildTechSheetImageSpec(sheet, lang)); })}
-                      className="scout-btn bg-[#C4550B] hover:bg-[#A64608] text-white min-h-[38px] px-3 text-[12px]"
-                    >
-                      <ImageFrameIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? 'صورة' : 'PNG'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        triggerFileDownload(
-                          `\uFEFF${buildTechSheetWordDoc(sheet, lang)}`,
-                          'application/msword;charset=utf-8;',
-                          `osn-fiche-technique-${sheet.refCode}.doc`
-                        )
-                      }
-                      className="scout-btn scout-btn-navy min-h-[38px] px-3 text-[12px]"
-                    >
-                      <FileTextIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>Word</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
+            <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[12.5px]">
+                  <thead>
+                    <tr className="bg-[#073B70] text-white text-start">
+                      <th className="px-3 py-3 font-extrabold text-center w-10 border-b border-[#062F5A]">#</th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'المرجع' : 'Réf.'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'عنوان البطاقة التقنية' : 'Titre de la fiche'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'المرحلة والصنف' : 'Branche & type'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'التاريخ والمكان' : 'Date & lieu'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'الفقرات / المشاركون' : 'Séquences / Eff.'}
+                      </th>
+                      <th className="no-print px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'المعاينة والتصدير' : 'Aperçu & export'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {techSheets.map((sheet, idx) => (
+                      <tr
+                        key={sheet.id}
+                        className={`border-b border-[#E2E8F0] transition-colors ${
+                          idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'
+                        } hover:bg-[#EFF5FC]`}
+                      >
+                        <td className="px-3 py-2.5 text-center font-bold text-[#64748B] tabular-nums border-e border-[#E2E8F0]">
+                          {idx + 1}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono font-bold text-[#073B70] border-e border-[#E2E8F0] whitespace-nowrap">
+                          <span dir="ltr">{sheet.refCode}</span>
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] min-w-[210px]">
+                          <p className="font-extrabold text-[#073B70] leading-snug">{sheet.activityTitle}</p>
+                          <p className="text-[11px] text-[#52657A] line-clamp-1 mt-0.5">
+                            {sheet.objectives || (isAr ? 'أهداف تربوية وتكوينية مسطرة.' : 'Objectifs pédagogiques définis.')}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-1">
+                            <AdminStageBadge stage={sheet.stage} lang={lang} />
+                            <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${categoryBadgeClasses(sheet.category)}`}>
+                              {plannedCategoryLabel(sheet.category, lang)}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                          <p className="font-bold text-[#073B70] tabular-nums" dir="ltr">{sheet.date}</p>
+                          <p className="text-[11.5px] text-[#52657A]">{sheet.troop} · {sheet.location}</p>
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-bold text-[#334E68] tabular-nums border-e border-[#E2E8F0] whitespace-nowrap">
+                          <p>{sheet.scheduleRows.length} {isAr ? 'فقرة' : 'séq.'} · {sheet.expectedCount} {isAr ? 'مشارك' : 'part.'}</p>
+                          <p className="text-[11px] text-[#64748B]">{sheet.duration}</p>
+                        </td>
+                        <td className="no-print px-3 py-2.5">
+                          <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewSheet(sheet)}
+                              className="scout-btn scout-btn-outline min-h-[32px] px-2 text-[11px]"
+                            >
+                              <EyeIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isAr ? 'معاينة' : 'Aperçu'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={exportBusy}
+                              onClick={() => runExport(() => exportOfficialDocumentA4Pdf(buildTechSheetImageSpec(sheet, lang)))}
+                              className="scout-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white min-h-[32px] px-2 text-[11px]"
+                            >
+                              <DownloadIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={exportBusy}
+                              onClick={() => runExport(async () => { await exportOfficialDocumentImage(buildTechSheetImageSpec(sheet, lang)); })}
+                              className="scout-btn bg-[#C4550B] hover:bg-[#A64608] text-white min-h-[32px] px-2 text-[11px]"
+                            >
+                              <ImageFrameIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isAr ? 'صورة' : 'PNG'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerFileDownload(
+                                  `\uFEFF${buildTechSheetWordDoc(sheet, lang)}`,
+                                  'application/msword;charset=utf-8;',
+                                  `osn-fiche-technique-${sheet.refCode}.doc`
+                                )
+                              }
+                              className="scout-btn scout-btn-navy min-h-[32px] px-2 text-[11px]"
+                            >
+                              <FileTextIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>Word</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditTechSheet(sheet)}
+                              aria-label={isAr ? 'تعديل البطاقة التقنية' : 'Modifier'}
+                              className="w-8 h-8 rounded-md border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center cursor-pointer"
+                            >
+                              <PencilIcon className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTechSheets((prev) => prev.filter((x) => x.id !== sheet.id));
+                                showNotice(isAr ? 'تم حذف البطاقة التقنية.' : 'Fiche supprimée.');
+                              }}
+                              aria-label={isAr ? 'حذف البطاقة التقنية' : 'Supprimer'}
+                              className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                            >
+                              <TrashIcon className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -1043,95 +1100,136 @@ export function AdminActivitiesTab({ lang, seasonYear = '2026' }: AdminActivitie
               </button>
             </div>
           ) : (
-            <div className="space-y-3">
-              {notices.map((notice) => (
-                <div
-                  key={notice.id}
-                  className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-5 flex items-center justify-between gap-4"
-                >
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[11.5px] font-bold text-[#073B70] bg-[#EBF2FA] border border-[#C5D9EE] px-2 py-0.5 rounded-md">
-                        {notice.refNumber}
-                      </span>
-                      <span className="text-[12px] font-bold text-[#C4550B]">
-                        {isAr ? `إلى: ${notice.recipientTitle}` : `À : ${notice.recipientTitle}`}
-                      </span>
-                      <AdminStageBadge stage={notice.targetStage} lang={lang} />
-                    </div>
-                    <h3 className="font-[var(--font-display)] font-extrabold text-[16.5px] text-[#073B70]">
-                      {notice.subject}
-                    </h3>
-                    <p className="text-[12.5px] text-[#52657A]">
-                      {notice.activityLocation} · <span className="tabular-nums" dir="ltr">{notice.activityDate}</span> ·{' '}
-                      {isAr ? `العدد المتوقع: ${notice.expectedCount}` : `Eff. : ${notice.expectedCount}`} ·{' '}
-                      {notice.supervisorName}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewNotice(notice)}
-                      className="scout-btn scout-btn-outline min-h-[38px] px-3 text-[12px]"
-                    >
-                      <EyeIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? 'معاينة' : 'Aperçu'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exportBusy}
-                      onClick={() => runExport(() => exportOfficialDocumentA4Pdf(buildAuthorityNoticeImageSpec(notice, lang)))}
-                      className="scout-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white min-h-[38px] px-3 text-[12px]"
-                    >
-                      <DownloadIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>PDF</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={exportBusy}
-                      onClick={() => runExport(async () => { await exportOfficialDocumentImage(buildAuthorityNoticeImageSpec(notice, lang)); })}
-                      className="scout-btn bg-[#C4550B] hover:bg-[#A64608] text-white min-h-[38px] px-3 text-[12px]"
-                    >
-                      <ImageFrameIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? 'صورة' : 'PNG'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        triggerFileDownload(
-                          `\uFEFF${buildAuthorityNoticeWordDoc(notice, lang)}`,
-                          'application/msword;charset=utf-8;',
-                          `osn-authority-notice-${notice.id}.doc`
-                        )
-                      }
-                      className="scout-btn scout-btn-navy min-h-[38px] px-3 text-[12px]"
-                    >
-                      <FileTextIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>Word</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditNotice(notice)}
-                      aria-label={isAr ? 'تعديل الإخبار' : 'Modifier'}
-                      className="w-9 h-9 rounded-md border border-[var(--scout-border)] text-[#52657A] hover:text-[#073B70] hover:bg-[#F3F6FA] flex items-center justify-center cursor-pointer"
-                    >
-                      <PencilIcon className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNotices((prev) => prev.filter((x) => x.id !== notice.id));
-                        showNotice(isAr ? 'تم حذف مراسلة الإخبار.' : 'Avis supprimé.');
-                      }}
-                      aria-label={isAr ? 'حذف الإخبار' : 'Supprimer'}
-                      className="w-9 h-9 rounded-md border border-red-200 text-red-600 hover:bg-red-50 flex items-center justify-center cursor-pointer"
-                    >
-                      <TrashIcon className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+            <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[12.5px]">
+                  <thead>
+                    <tr className="bg-[#073B70] text-white text-start">
+                      <th className="px-3 py-3 font-extrabold text-center w-10 border-b border-[#062F5A]">#</th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'رقم المراسلة' : 'N° Réf.'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'الموضوع' : 'Objet'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'الجهة الموجهة إليها' : 'Destinataire'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'المرحلة' : 'Branche'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'التاريخ والمكان' : 'Date & lieu'}
+                      </th>
+                      <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'المشرف والعدد' : 'Responsable'}
+                      </th>
+                      <th className="no-print px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                        {isAr ? 'الإجراءات' : 'Actions'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {notices.map((notice, idx) => (
+                      <tr
+                        key={notice.id}
+                        className={`border-b border-[#E2E8F0] transition-colors ${
+                          idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'
+                        } hover:bg-[#EFF5FC]`}
+                      >
+                        <td className="px-3 py-2.5 text-center font-bold text-[#64748B] tabular-nums border-e border-[#E2E8F0]">
+                          {idx + 1}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono font-bold text-[#073B70] border-e border-[#E2E8F0] whitespace-nowrap">
+                          <span dir="ltr">{notice.refNumber}</span>
+                        </td>
+                        <td className="px-3 py-2.5 font-extrabold text-[#073B70] border-e border-[#E2E8F0] min-w-[200px]">
+                          {notice.subject}
+                        </td>
+                        <td className="px-3 py-2.5 font-bold text-[#C4550B] border-e border-[#E2E8F0] whitespace-nowrap">
+                          {notice.recipientTitle}
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                          <AdminStageBadge stage={notice.targetStage} lang={lang} />
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                          <p className="font-bold text-[#073B70] tabular-nums" dir="ltr">{notice.activityDate}</p>
+                          <p className="text-[11.5px] text-[#52657A]">{notice.activityLocation}</p>
+                        </td>
+                        <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                          <p className="font-bold text-[#243B53]">{notice.supervisorName}</p>
+                          <p className="text-[11.5px] text-[#52657A] tabular-nums">
+                            {notice.expectedCount} {isAr ? 'مشارك' : 'part.'}
+                          </p>
+                        </td>
+                        <td className="no-print px-3 py-2.5">
+                          <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewNotice(notice)}
+                              className="scout-btn scout-btn-outline min-h-[32px] px-2 text-[11px]"
+                            >
+                              <EyeIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isAr ? 'معاينة' : 'Aperçu'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={exportBusy}
+                              onClick={() => runExport(() => exportOfficialDocumentA4Pdf(buildAuthorityNoticeImageSpec(notice, lang)))}
+                              className="scout-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white min-h-[32px] px-2 text-[11px]"
+                            >
+                              <DownloadIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>PDF</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={exportBusy}
+                              onClick={() => runExport(async () => { await exportOfficialDocumentImage(buildAuthorityNoticeImageSpec(notice, lang)); })}
+                              className="scout-btn bg-[#C4550B] hover:bg-[#A64608] text-white min-h-[32px] px-2 text-[11px]"
+                            >
+                              <ImageFrameIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isAr ? 'صورة' : 'PNG'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                triggerFileDownload(
+                                  `\uFEFF${buildAuthorityNoticeWordDoc(notice, lang)}`,
+                                  'application/msword;charset=utf-8;',
+                                  `osn-authority-notice-${notice.id}.doc`
+                                )
+                              }
+                              className="scout-btn scout-btn-navy min-h-[32px] px-2 text-[11px]"
+                            >
+                              <FileTextIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>Word</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditNotice(notice)}
+                              aria-label={isAr ? 'تعديل الإخبار' : 'Modifier'}
+                              className="w-8 h-8 rounded-md border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center cursor-pointer"
+                            >
+                              <PencilIcon className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotices((prev) => prev.filter((x) => x.id !== notice.id));
+                                showNotice(isAr ? 'تم حذف مراسلة الإخبار.' : 'Avis supprimé.');
+                              }}
+                              aria-label={isAr ? 'حذف الإخبار' : 'Supprimer'}
+                              className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                            >
+                              <TrashIcon className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

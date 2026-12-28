@@ -410,96 +410,115 @@ export function AdminBoardTab({ lang }: AdminBoardTabProps) {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-4">
-          {filteredMembers.map((m) => (
-            <div
-              key={m.id}
-              className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-5 flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-full bg-[#073B70] text-white font-[var(--font-display)] font-extrabold text-[17px] flex items-center justify-center shrink-0">
-                      {m.fullName.trim().charAt(0) || '؟'}
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="font-[var(--font-display)] font-extrabold text-[16px] text-[#073B70] truncate">
-                        {m.fullName}
-                      </h3>
-                      <p className="text-[12.5px] font-bold text-[#C4550B] truncate">
-                        {isAr ? m.roleAr : m.roleFr || m.roleAr}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(m)}
-                      title={isAr ? 'تعديل' : 'Modifier'}
-                      aria-label={isAr ? 'تعديل' : 'Modifier'}
-                      className="w-8 h-8 rounded-md text-[#52657A] hover:text-[#073B70] hover:bg-[#F3F6FA] flex items-center justify-center cursor-pointer"
-                    >
-                      <PencilIcon className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(m.id)}
-                      title={isAr ? 'حذف' : 'Supprimer'}
-                      aria-label={isAr ? 'حذف' : 'Supprimer'}
-                      className="w-8 h-8 rounded-md text-[#52657A] hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
-                    >
-                      <TrashIcon className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                <p className="text-[12.5px] text-[#52657A]">
-                  {m.commission} · <span className="tabular-nums">{m.mandateYear}</span>
-                </p>
-
-                <div className="space-y-1.5 text-[12.5px] text-[#243B53] border-t border-[var(--scout-border-subtle)] pt-3">
-                  {m.phone && (
-                    <div className="flex items-center gap-2">
-                      <PhoneIcon className="w-3.5 h-3.5 text-[#52657A] shrink-0" />
-                      <span className="font-[var(--font-mono)] text-[12px]" dir="ltr">
-                        {m.phone}
-                      </span>
-                    </div>
-                  )}
-                  {m.email && (
-                    <div className="flex items-center gap-2 min-w-0">
-                      <MailIcon className="w-3.5 h-3.5 text-[#52657A] shrink-0" />
-                      <span className="truncate text-[12px]" dir="ltr">
-                        {m.email}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--scout-border-subtle)]">
-                <span className="text-[11.5px] font-semibold text-[#64748B]">
-                  {isAr ? 'مندوبية جمعة سحيم' : 'Délégation Jemaat Shaim'}
-                </span>
-                {m.phone && (
-                  <a
-                    href={buildWhatsAppUrl(
-                      m.phone,
-                      isAr
-                        ? `السلام عليكم ${m.fullName}، بخصوص أشغال المكتب المسير بمندوبية جمعة سحيم.`
-                        : `Bonjour ${m.fullName}, concernant les travaux du bureau exécutif.`
-                    )}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-[12px] font-bold text-emerald-700 hover:text-emerald-800"
+        <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[12.5px]">
+              <thead>
+                <tr className="bg-[#073B70] text-white text-start">
+                  <th className="px-3 py-3 font-extrabold text-center w-10 border-b border-[#062F5A]">
+                    #
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الاسم الكامل' : 'Nom complet'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'المهمة / الصفة' : 'Fonction'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'اللجنة' : 'Commission'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الهاتف' : 'Téléphone'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'البريد الإلكتروني' : 'E-mail'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الولاية' : 'Mandat'}
+                  </th>
+                  <th className="no-print px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الإجراءات' : 'Actions'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredMembers.map((m, idx) => (
+                  <tr
+                    key={m.id}
+                    className={`border-b border-[#E2E8F0] transition-colors ${
+                      idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'
+                    } hover:bg-[#EFF5FC]`}
                   >
-                    <WhatsAppIcon className="w-4 h-4" />
-                    <span>WhatsApp</span>
-                  </a>
-                )}
-              </div>
-            </div>
-          ))}
+                    <td className="px-3 py-2.5 text-center font-bold text-[#64748B] tabular-nums border-e border-[#E2E8F0]">
+                      {idx + 1}
+                    </td>
+                    <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-8 h-8 rounded-full bg-[#073B70] text-white font-[var(--font-display)] font-extrabold text-[13px] inline-flex items-center justify-center shrink-0">
+                          {m.fullName.trim().charAt(0) || '؟'}
+                        </span>
+                        <span className="font-extrabold text-[#073B70]">{m.fullName}</span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 font-bold text-[#C4550B] border-e border-[#E2E8F0] whitespace-nowrap">
+                      {isAr ? m.roleAr : m.roleFr || m.roleAr}
+                    </td>
+                    <td className="px-3 py-2.5 text-[#334E68] font-semibold border-e border-[#E2E8F0] whitespace-nowrap">
+                      {m.commission || '—'}
+                    </td>
+                    <td className="px-3 py-2.5 font-[var(--font-mono)] text-[#073B70] border-e border-[#E2E8F0] whitespace-nowrap">
+                      {m.phone ? <span dir="ltr">{m.phone}</span> : '—'}
+                    </td>
+                    <td className="px-3 py-2.5 text-[#334E68] border-e border-[#E2E8F0] max-w-[200px] truncate">
+                      {m.email ? <span dir="ltr">{m.email}</span> : '—'}
+                    </td>
+                    <td className="px-3 py-2.5 text-center font-bold text-[#52657A] tabular-nums border-e border-[#E2E8F0] whitespace-nowrap">
+                      {m.mandateYear || '—'}
+                    </td>
+                    <td className="no-print px-3 py-2.5">
+                      <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                        {m.phone && (
+                          <a
+                            href={buildWhatsAppUrl(
+                              m.phone,
+                              isAr
+                                ? `السلام عليكم ${m.fullName}، بخصوص أشغال المكتب المسير بمندوبية جمعة سحيم.`
+                                : `Bonjour ${m.fullName}, concernant les travaux du bureau exécutif.`
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="WhatsApp"
+                            aria-label="WhatsApp"
+                            className="w-8 h-8 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 flex items-center justify-center"
+                          >
+                            <WhatsAppIcon className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(m)}
+                          title={isAr ? 'تعديل' : 'Modifier'}
+                          aria-label={isAr ? 'تعديل' : 'Modifier'}
+                          className="w-8 h-8 rounded-md border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center cursor-pointer"
+                        >
+                          <PencilIcon className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(m.id)}
+                          title={isAr ? 'حذف' : 'Supprimer'}
+                          aria-label={isAr ? 'حذف' : 'Supprimer'}
+                          className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                        >
+                          <TrashIcon className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

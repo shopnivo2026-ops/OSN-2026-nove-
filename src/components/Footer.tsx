@@ -14,6 +14,7 @@ import {
 } from './ScoutIcons';
 import { ScoutAlert } from './ScoutAlert';
 import { ScrollReveal } from './ScrollReveal';
+import { PWAInstallButton } from './PWAInstallButton';
 import { getTranslations } from '../i18n/translations';
 import { submitPublicOpinion } from '../services/scoutService';
 import {
@@ -307,6 +308,8 @@ export function Footer({
                   <PhoneIcon className="w-4 h-4 shrink-0" />
                   <span>{isAr ? 'تواصل معنا' : 'Contactez-nous'}</span>
                 </button>
+
+                <PWAInstallButton lang={lang} mode="platform" variant="footer" />
               </div>
             </div>
 

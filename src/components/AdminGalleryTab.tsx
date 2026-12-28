@@ -487,96 +487,110 @@ export function AdminGalleryTab({
           {isAr ? 'لا توجد أنشطة ضمن هذا التصنيف.' : 'Aucune activité dans cette catégorie.'}
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-5">
-          {filteredItems.map((item) => {
-            const meta = CATEGORY_META[item.category];
-            return (
-              <article
-                key={item.id}
-                className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden flex flex-col shadow-xs"
-              >
-                <div className="relative aspect-[16/10] bg-gradient-to-br from-[#073B70] to-[#0A4B8D] overflow-hidden shrink-0">
-                  {item.imageUrl ? (
-                    <img
-                      src={item.imageUrl}
-                      alt={isAr ? item.titleAr : item.titleFr || item.titleAr}
-                      loading="lazy"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-white/75 gap-1">
-                      <CameraIcon className="w-8 h-8" />
-                      <span className="text-[11px] font-semibold">
-                        {isAr ? 'بدون صورة' : 'Sans photo'}
-                      </span>
-                    </div>
-                  )}
-                  <span
-                    className={`absolute top-2.5 start-2.5 px-2.5 py-0.5 rounded-md text-[11px] font-bold border shadow-xs ${meta.badgeClass}`}
-                  >
-                    {isAr ? meta.ar : meta.fr}
-                  </span>
-                </div>
-
-                <div className="p-4 flex flex-col flex-1 justify-between gap-3">
-                  <div>
-                    <h3 className="font-[var(--font-display)] font-extrabold text-[15px] text-[#073B70] leading-snug line-clamp-2 mb-1">
-                      {isAr ? item.titleAr : item.titleFr || item.titleAr}
-                    </h3>
-                    <p className="text-[12.5px] text-[var(--scout-text-muted)] line-clamp-2 leading-relaxed">
-                      {isAr ? item.descriptionAr : item.descriptionFr || item.descriptionAr}
-                    </p>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-semibold text-[#52657A] pt-2 border-t border-[var(--scout-border-subtle)]">
-                      <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                        {item.date && (
-                          <span className="inline-flex items-center gap-1 tabular-nums">
-                            <CalendarIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
-                            <span>{item.date}</span>
-                          </span>
-                        )}
-                        {(isAr ? item.locationAr : item.locationFr || item.locationAr) && (
-                          <span className="inline-flex items-center gap-1 truncate max-w-[140px]">
-                            <MapPinIcon className="w-3.5 h-3.5 text-[#073B70] shrink-0" />
-                            <span className="truncate">
-                              {isAr ? item.locationAr : item.locationFr || item.locationAr}
-                            </span>
-                          </span>
-                        )}
-                      </div>
-                      {item.participantsCount > 0 && (
-                        <span className="inline-flex items-center gap-1 text-[#073B70] font-bold tabular-nums">
-                          <UsersIcon className="w-3.5 h-3.5" />
-                          <span>{item.participantsCount}</span>
+        <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[12.5px]">
+              <thead>
+                <tr className="bg-[#073B70] text-white text-start">
+                  <th className="px-3 py-3 font-extrabold text-center w-10 border-b border-[#062F5A]">
+                    #
+                  </th>
+                  <th className="px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الصورة' : 'Photo'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'عنوان النشاط والوصف' : 'Activité'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'التصنيف' : 'Catégorie'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'التاريخ والمكان' : 'Date & lieu'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'المشاركون' : 'Participants'}
+                  </th>
+                  <th className="no-print px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الإجراءات' : 'Actions'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredItems.map((item, idx) => {
+                  const meta = CATEGORY_META[item.category];
+                  return (
+                    <tr
+                      key={item.id}
+                      className={`border-b border-[#E2E8F0] transition-colors ${
+                        idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'
+                      } hover:bg-[#EFF5FC]`}
+                    >
+                      <td className="px-3 py-2.5 text-center font-bold text-[#64748B] tabular-nums border-e border-[#E2E8F0]">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-2 text-center border-e border-[#E2E8F0] w-24">
+                        <div className="w-20 h-12 rounded-md bg-[#073B70] overflow-hidden mx-auto border border-[var(--scout-border)] flex items-center justify-center">
+                          {item.imageUrl ? (
+                            <img
+                              src={item.imageUrl}
+                              alt={isAr ? item.titleAr : item.titleFr || item.titleAr}
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <CameraIcon className="w-5 h-5 text-white/75" />
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 border-e border-[#E2E8F0] min-w-[220px]">
+                        <p className="font-extrabold text-[#073B70] leading-snug">
+                          {isAr ? item.titleAr : item.titleFr || item.titleAr}
+                        </p>
+                        <p className="text-[11.5px] text-[#52657A] line-clamp-1 mt-0.5">
+                          {isAr ? item.descriptionAr : item.descriptionFr || item.descriptionAr}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                        <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${meta.badgeClass}`}>
+                          {isAr ? meta.ar : meta.fr}
                         </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(item)}
-                        className="scout-btn scout-btn-outline flex-1 min-h-[34px] text-[12px]"
-                      >
-                        <PencilIcon className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isAr ? 'تعديل' : 'Modifier'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDelete(item)}
-                        aria-label={isAr ? 'حذف النشاط' : 'Supprimer l’activité'}
-                        className="w-9 h-[34px] rounded-lg bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                      >
-                        <TrashIcon className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+                      </td>
+                      <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                        <p className="font-bold text-[#073B70] tabular-nums">{item.date || '—'}</p>
+                        <p className="text-[11.5px] text-[#52657A]">
+                          {(isAr ? item.locationAr : item.locationFr || item.locationAr) || '—'}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-extrabold text-[#073B70] tabular-nums border-e border-[#E2E8F0] whitespace-nowrap">
+                        {item.participantsCount > 0 ? item.participantsCount : '—'}
+                      </td>
+                      <td className="no-print px-3 py-2.5">
+                        <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            title={isAr ? 'تعديل' : 'Modifier'}
+                            className="scout-btn scout-btn-outline min-h-[32px] px-2.5 text-[11.5px]"
+                          >
+                            <PencilIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isAr ? 'تعديل' : 'Modifier'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete(item)}
+                            aria-label={isAr ? 'حذف النشاط' : 'Supprimer l’activité'}
+                            className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <TrashIcon className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

@@ -1,16 +1,19 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { getTranslations } from '../i18n/translations';
 import {
   adminLoginWithCredentials,
   fetchAdminSetupStatus,
+  memberLoginWithCredentials,
   setupInitialAdminPassword,
+  submitMemberPasswordResetRequest,
+  submitMemberSignupRequest,
 } from '../services/scoutService';
 import type { Language } from '../types/scout';
 import {
   stripInvisibleMarks,
   validateInitialPasswordSetup,
 } from '../utils/adminSetup';
+import { playLoginErrorSound, playLoginSuccessSound } from '../utils/soundEffects';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ScoutAlert } from './ScoutAlert';
 import {
@@ -18,25 +21,39 @@ import {
   ArrowRightIcon,
   EyeIcon,
   EyeOffIcon,
+  FileTextIcon,
   LockIcon,
+  RotateCcwIcon,
   SpinnerIcon,
+  UserCircleIcon,
   UserIcon,
+  UserPlusIcon,
 } from './ScoutIcons';
 
 interface AdminLoginScreenProps {
   lang: Language;
   initialNotice?: string | null;
   onLoginSuccess?: (username: string) => void;
+  onMemberLoginSuccess?: (info: { username: string; trackingCode: string; fullName: string }) => void;
 }
+
+type PortalRoleTab = 'admin' | 'member';
+type MemberMode = 'login' | 'signup' | 'reset';
 
 export function AdminLoginScreen({
   lang,
   initialNotice = null,
   onLoginSuccess,
+  onMemberLoginSuccess,
 }: AdminLoginScreenProps) {
   const t = getTranslations(lang);
   const isRtl = lang === 'ar';
+  const isAr = lang === 'ar';
 
+  const [roleTab, setRoleTab] = useState<PortalRoleTab>('admin');
+  const [memberMode, setMemberMode] = useState<MemberMode>('login');
+
+  // Admin state
   const [checkingSetup, setCheckingSetup] = useState(true);
   const [requiresInitialSetup, setRequiresInitialSetup] = useState(false);
 
@@ -45,9 +62,20 @@ export function AdminLoginScreen({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  // Member state
+  const [memberUsername, setMemberUsername] = useState('');
+  const [memberPassword, setMemberPassword] = useState('');
+  const [memberConfirmPassword, setMemberConfirmPassword] = useState('');
+  const [memberTrackingCode, setMemberTrackingCode] = useState('');
+  const [memberPhone, setMemberPhone] = useState('');
+  const [showMemberPassword, setShowMemberPassword] = useState(false);
+  const [showMemberConfirm, setShowMemberConfirm] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(initialNotice);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialNotice) {
@@ -70,10 +98,29 @@ export function AdminLoginScreen({
     };
   }, []);
 
+  const switchRoleTab = (next: PortalRoleTab) => {
+    setRoleTab(next);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    if (next === 'member') {
+      setInfoMsg(null);
+    }
+  };
+
+  const switchMemberMode = (next: MemberMode) => {
+    setMemberMode(next);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setSuccessMsg(null);
+    setMemberPassword('');
+    setMemberConfirmPassword('');
+  };
+
   const handleSetupSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    setSuccessMsg(null);
 
     const validation = validateInitialPasswordSetup({
       username: username || 'admin',
@@ -84,25 +131,25 @@ export function AdminLoginScreen({
     if (!validation.ok) {
       if (validation.errorCode === 'INVALID_USERNAME') {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'يرجى إدخال اسم مستخدم صحيح بدون فراغات (حرفان على الأقل).'
             : "Veuillez saisir un nom d'utilisateur valide sans espaces."
         );
       } else if (validation.errorCode === 'PASSWORD_TOO_SHORT') {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'كلمة المرور الجديدة يجب أن تتكون من 6 أحرف أو أرقام على الأقل.'
             : 'Le nouveau mot de passe doit contenir au moins 6 caractères.'
         );
       } else if (validation.errorCode === 'PASSWORD_TOO_LONG') {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'كلمة المرور طويلة جداً (الحد الأقصى 128 حرفاً).'
             : 'Le mot de passe est trop long (max 128 caractères).'
         );
       } else {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'كلمتا المرور غير متطابقتين. يرجى التأكد والمحاولة مجدداً.'
             : 'Les deux mots de passe ne correspondent pas.'
         );
@@ -117,8 +164,10 @@ export function AdminLoginScreen({
         validation.password,
         validation.password
       );
+      playLoginSuccessSound();
       onLoginSuccess?.(admin.username);
     } catch (err) {
+      playLoginErrorSound();
       const status =
         typeof err === 'object' && err !== null && 'status' in err
           ? Number((err as { status?: unknown }).status)
@@ -128,19 +177,19 @@ export function AdminLoginScreen({
         setPassword('');
         setConfirmPassword('');
         setInfoMsg(
-          lang === 'ar'
+          isAr
             ? 'تم تعيين كلمة المرور مسبقاً وحفظها في قاعدة البيانات. يمكنك تسجيل الدخول الآن.'
             : 'Le mot de passe a déjà été configuré. Vous pouvez maintenant vous connecter.'
         );
       } else if (status === 429) {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'تم تجاوز عدد المحاولات المسموح بها مؤقتاً. يرجى المحاولة لاحقاً.'
             : 'Trop de tentatives. Veuillez réessayer plus tard.'
         );
       } else {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'تعذر حفظ كلمة المرور حالياً. يرجى المحاولة مجدداً.'
             : 'Impossible d’enregistrer le mot de passe pour le moment.'
         );
@@ -154,11 +203,12 @@ export function AdminLoginScreen({
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    setSuccessMsg(null);
     const trimmedUser = stripInvisibleMarks(username).trim();
     const cleanPassword = stripInvisibleMarks(password);
     if (!trimmedUser || !cleanPassword) {
       setErrorMsg(
-        lang === 'ar'
+        isAr
           ? 'يرجى إدخال اسم المستخدم وكلمة المرور.'
           : "Veuillez saisir votre nom d'utilisateur et votre mot de passe."
       );
@@ -168,15 +218,17 @@ export function AdminLoginScreen({
     setLoading(true);
     try {
       const admin = await adminLoginWithCredentials(trimmedUser, cleanPassword);
+      playLoginSuccessSound();
       onLoginSuccess?.(admin.username);
     } catch (err) {
+      playLoginErrorSound();
       const status =
         typeof err === 'object' && err !== null && 'status' in err
           ? Number((err as { status?: unknown }).status)
           : 0;
       if (status === 429) {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'تم تجاوز عدد المحاولات المسموح بها مؤقتاً. يرجى المحاولة لاحقاً.'
             : 'Trop de tentatives. Veuillez réessayer plus tard.'
         );
@@ -186,19 +238,19 @@ export function AdminLoginScreen({
         setPassword('');
         setConfirmPassword('');
         setInfoMsg(
-          lang === 'ar'
+          isAr
             ? 'لم يتم تعيين كلمة مرور الإدارة بعد. قم بتعيينها الآن لمرة واحدة ليتم حفظها في قاعدة البيانات.'
             : 'Aucun mot de passe administrateur n’est encore défini. Définissez-le une seule fois ci-dessous.'
         );
       } else if (status === 401) {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'اسم المستخدم أو كلمة المرور غير صحيحة.'
             : "Nom d'utilisateur ou mot de passe incorrect."
         );
       } else {
         setErrorMsg(
-          lang === 'ar'
+          isAr
             ? 'تعذر تسجيل الدخول حالياً. تحقق من الاتصال وحاول مجدداً.'
             : 'Connexion impossible pour le moment. Réessayez.'
         );
@@ -208,341 +260,1109 @@ export function AdminLoginScreen({
     }
   };
 
+  const handleMemberLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setSuccessMsg(null);
+
+    const trimmedUser = stripInvisibleMarks(memberUsername).trim();
+    const cleanPass = stripInvisibleMarks(memberPassword);
+    if (!trimmedUser || !cleanPass) {
+      setErrorMsg(
+        isAr
+          ? 'يرجى إدخال اسم المستخدم وكلمة المرور الخاصة بالمنخرط.'
+          : "Veuillez saisir votre nom d'utilisateur et votre mot de passe."
+      );
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const info = await memberLoginWithCredentials(trimmedUser, cleanPass);
+      playLoginSuccessSound();
+      onMemberLoginSuccess?.(info);
+    } catch (err) {
+      playLoginErrorSound();
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 0;
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+
+      if (status === 429) {
+        setErrorMsg(
+          isAr
+            ? 'تم تجاوز عدد المحاولات المسموح بها مؤقتاً. يرجى المحاولة لاحقاً.'
+            : 'Trop de tentatives. Veuillez réessayer plus tard.'
+        );
+      } else if (status === 403 && code === 'ACCOUNT_PENDING') {
+        setInfoMsg(
+          isAr
+            ? 'حسابك مسجل بنجاح ولكنه ما زال قيد المراجعة لدى الإدارة. سيتم تفعيله فور موافقة المسؤول.'
+            : "Votre compte est en attente d'approbation par l'administration."
+        );
+      } else if (status === 403 && code === 'ACCOUNT_REJECTED') {
+        setErrorMsg(
+          isAr
+            ? 'هذا الحساب معلق أو غير مفعل حالياً من طرف الإدارة. يرجى التواصل مع المندوبية.'
+            : "Ce compte a été suspendu ou refusé par l'administration."
+        );
+      } else if (status === 401) {
+        setErrorMsg(
+          isAr
+            ? 'اسم المستخدم أو كلمة المرور غير صحيحة.'
+            : "Nom d'utilisateur ou mot de passe incorrect."
+        );
+      } else {
+        setErrorMsg(
+          isAr
+            ? 'تعذر تسجيل الدخول لبوابة المنخرط حالياً.'
+            : 'Connexion impossible pour le moment.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMemberSignupRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setSuccessMsg(null);
+
+    const validation = validateInitialPasswordSetup({
+      username: memberUsername,
+      password: memberPassword,
+      confirmPassword: memberConfirmPassword,
+    });
+
+    if (!memberTrackingCode.trim() || !memberPhone.trim()) {
+      setErrorMsg(
+        isAr
+          ? 'يرجى إدخال رمز التتبع ورقم الهاتف المسجل في استمارة الانخراط.'
+          : 'Veuillez saisir votre code de suivi et numéro de téléphone.'
+      );
+      return;
+    }
+
+    if (!validation.ok) {
+      if (validation.errorCode === 'INVALID_USERNAME') {
+        setErrorMsg(
+          isAr
+            ? 'اسم المستخدم يجب أن يحتوي على حرفين على الأقل بدون فراغات.'
+            : "Nom d'utilisateur invalide (min 2 caractères sans espaces)."
+        );
+      } else if (validation.errorCode === 'PASSWORD_TOO_SHORT') {
+        setErrorMsg(
+          isAr
+            ? 'كلمة المرور يجب أن تتكون من 6 أحرف أو أرقام على الأقل.'
+            : 'Le mot de passe doit contenir au moins 6 caractères.'
+        );
+      } else if (validation.errorCode === 'PASSWORD_TOO_LONG') {
+        setErrorMsg(isAr ? 'كلمة المرور طويلة جداً.' : 'Le mot de passe est trop long.');
+      } else {
+        setErrorMsg(
+          isAr ? 'كلمتا المرور غير متطابقتين.' : 'Les mots de passe ne correspondent pas.'
+        );
+      }
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await submitMemberSignupRequest({
+        trackingCode: memberTrackingCode.trim(),
+        phone: memberPhone.trim(),
+        username: validation.username,
+        password: validation.password,
+        confirmPassword: validation.password,
+      });
+      setMemberPassword('');
+      setMemberConfirmPassword('');
+      setSuccessMsg(
+        isAr
+          ? 'تم إرسال طلب إنشاء الحساب إلى الإدارة بنجاح! عند موافقة الإدارة وتفعيله يمكنك تسجيل الدخول مباشرة.'
+          : "Votre demande de création de compte a été envoyée à l'administration. Une fois approuvée, vous pourrez vous connecter."
+      );
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 0;
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+
+      if (status === 429) {
+        setErrorMsg(isAr ? 'تم تجاوز عدد المحاولات مؤقتاً. حاول لاحقاً.' : 'Trop de tentatives.');
+      } else if (status === 404 || code === 'TRACKING_NOT_FOUND') {
+        setErrorMsg(
+          isAr
+            ? 'لم يتم العثور على طلب انخراط بهذا الرمز. يرجى التأكد من رمز التتبع.'
+            : 'Aucun dossier trouvé avec ce code de suivi.'
+        );
+      } else if (code === 'PHONE_MISMATCH') {
+        setErrorMsg(
+          isAr
+            ? 'رقم الهاتف لا يطابق الرقم المسجل في ملف المنخرط.'
+            : 'Le numéro de téléphone ne correspond pas au dossier.'
+        );
+      } else if (status === 409 && code === 'USERNAME_EXISTS') {
+        setErrorMsg(
+          isAr
+            ? 'اسم المستخدم هذا مستعمل بالفعل. يرجى اختيار اسم آخر.'
+            : "Ce nom d'utilisateur est déjà utilisé."
+        );
+      } else if (status === 409) {
+        setErrorMsg(
+          isAr
+            ? 'يوجد حساب مرتبط بهذا المنخرط مسبقاً. يمكنك تسجيل الدخول أو طلب تعيين كلمة مرور جديدة.'
+            : 'Un compte existe déjà pour cet adhérent.'
+        );
+      } else {
+        setErrorMsg(
+          isAr
+            ? 'تعذر إرسال الطلب. تأكد من المعطيات وحاول مجدداً.'
+            : 'Impossible d’envoyer la demande.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMemberPasswordResetRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setSuccessMsg(null);
+
+    const validation = validateInitialPasswordSetup({
+      username: memberUsername,
+      password: memberPassword,
+      confirmPassword: memberConfirmPassword,
+    });
+
+    if (!memberTrackingCode.trim() || !memberPhone.trim()) {
+      setErrorMsg(
+        isAr
+          ? 'يرجى إدخال رمز التتبع ورقم الهاتف المسجل للتحقق من ملكية الحساب.'
+          : 'Veuillez saisir votre code de suivi et numéro de téléphone.'
+      );
+      return;
+    }
+
+    if (!validation.ok) {
+      setErrorMsg(
+        validation.errorCode === 'INVALID_USERNAME'
+          ? isAr
+            ? 'يرجى إدخال اسم المستخدم الخاص بحسابك.'
+            : "Veuillez saisir votre nom d'utilisateur."
+          : validation.errorCode === 'PASSWORD_TOO_SHORT'
+          ? isAr
+            ? 'كلمة المرور الجديدة يجب أن تتكون من 6 أحرف على الأقل.'
+            : 'Le nouveau mot de passe doit contenir au moins 6 caractères.'
+          : isAr
+          ? 'كلمتا المرور غير متطابقتين.'
+          : 'Les mots de passe ne correspondent pas.'
+      );
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await submitMemberPasswordResetRequest({
+        trackingCode: memberTrackingCode.trim(),
+        phone: memberPhone.trim(),
+        username: validation.username,
+        newPassword: validation.password,
+        confirmPassword: validation.password,
+      });
+      setMemberPassword('');
+      setMemberConfirmPassword('');
+      setSuccessMsg(
+        isAr
+          ? 'تم إرسال طلب تعيين كلمة المرور الجديدة إلى الإدارة بنجاح. ستصبح سارية فور موافقة الإدارة.'
+          : "Demande de nouveau mot de passe envoyée à l'administration."
+      );
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status)
+          : 0;
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      if (status === 429) {
+        setErrorMsg(isAr ? 'محاولات كثيرة مؤقتاً. حاول لاحقاً.' : 'Trop de tentatives.');
+      } else if (status === 404) {
+        setErrorMsg(
+          isAr
+            ? 'لم يتم العثور على حساب نشط يطابق اسم المستخدم ورمز التتبع ورقم الهاتف.'
+            : 'Aucun compte correspondant trouvé avec ces informations.'
+        );
+      } else if (code === 'PHONE_MISMATCH') {
+        setErrorMsg(
+          isAr ? 'رقم الهاتف غير مطابق للملف المسجل.' : 'Numéro de téléphone non conforme.'
+        );
+      } else {
+        setErrorMsg(
+          isAr ? 'تعذر إرسال طلب تعيين كلمة المرور.' : 'Erreur lors de la demande.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const renderCardTitle = () => {
+    if (roleTab === 'member') {
+      if (memberMode === 'signup') {
+        return isAr ? 'طلب إنشاء حساب منخرط' : 'Créer un compte adhérent';
+      }
+      if (memberMode === 'reset') {
+        return isAr ? 'تعيين كلمة مرور المنخرط' : 'Définir un mot de passe';
+      }
+      return isAr ? 'دخول المنخرط' : 'Espace adhérent';
+    }
+    return requiresInitialSetup
+      ? isAr
+        ? 'إنشاء حساب إدارة جديد'
+        : 'Créer le compte administrateur'
+      : t.adminTitle;
+  };
+
+  const isMemberAction = roleTab === 'member';
+
   return (
-    <section className="scout-section-canvas py-12 min-h-[calc(100dvh-90px)] flex items-center justify-center px-5">
-      <div className="absolute inset-0 zellij-pattern opacity-[0.025] pointer-events-none" />
+    <section className="scout-section-canvas flex-1 w-full py-8 sm:py-12 min-h-[calc(100dvh-76px)] flex items-center justify-center px-4 sm:px-6">
+      <div className="absolute inset-0 zellij-pattern opacity-[0.03] pointer-events-none" />
       <div className="scout-edge-accent scout-edge-accent-top" aria-hidden="true" />
       <div className="scout-edge-accent scout-edge-accent-bottom" aria-hidden="true" />
 
-      <div className="relative z-10 scout-card w-full max-w-[400px]">
-        <div className="scout-accent-bar" />
+      <div className="relative z-10 scout-card w-full max-w-[540px] sm:max-w-[580px] mx-auto rounded-2xl shadow-[0_18px_48px_rgba(7,59,112,0.13)] border-[#C9D8EA]">
+        <div className="h-1.5 w-full bg-gradient-to-l from-[#073B70] via-[#0B539A] to-[#F47721]" />
 
-        {/* Clean compact identity header */}
-        <div className="px-6 py-4 border-b border-[var(--scout-border-subtle)] flex items-center gap-2.5">
-          <img
-            src="/assets/aistudio/emblem_osn_opt.webp"
-            alt={t.brandTitle}
-            width={44}
-            height={44}
-            referrerPolicy="no-referrer"
-            decoding="async"
-            className="w-11 h-11 rounded-full object-cover border border-[var(--scout-border)] shrink-0"
-          />
-          <div className="min-w-0">
-            <h1 className="font-[var(--font-display)] font-extrabold text-[1.2rem] text-[#073B70] leading-tight">
-              {requiresInitialSetup
-                ? lang === 'ar'
-                  ? 'إنشاء حساب إدارة جديد'
-                  : 'Créer le compte administrateur'
-                : t.adminTitle}
-            </h1>
-            <p className="text-[12px] text-[var(--scout-text-muted)] mt-0.5 truncate">
-              {t.brandTitle} — {t.brandSubtitle}
-            </p>
+        {/* Prominent Centered Animated Official Scout Crest Header */}
+        <div className="px-6 sm:px-9 pt-7 pb-6 bg-gradient-to-b from-[#EEF4FB] via-[#F7FAFE] to-white border-b border-[var(--scout-border-subtle)] text-center">
+          <div className="relative w-32 h-32 sm:w-36 sm:h-36 mx-auto mb-4 flex items-center justify-center">
+            {/* Soft brand aura */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-2 rounded-full bg-[radial-gradient(circle,rgba(244,119,33,0.18)_0%,rgba(7,59,112,0.08)_55%,transparent_75%)]"
+            />
+            {/* Outer navy orbital compass ring */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 144 144"
+              className="scout-emblem-orbit absolute inset-0 w-full h-full pointer-events-none"
+            >
+              <circle
+                cx="72"
+                cy="72"
+                r="68"
+                fill="none"
+                stroke="#073B70"
+                strokeOpacity="0.32"
+                strokeWidth="1.6"
+                strokeDasharray="6 6"
+              />
+              <circle cx="72" cy="4" r="3.2" fill="#F47721" />
+              <circle cx="72" cy="140" r="2.6" fill="#073B70" />
+            </svg>
+            {/* Inner orange counter-orbital ring */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 124 124"
+              className="scout-emblem-orbit-rev absolute inset-2.5 w-[calc(100%-1.25rem)] h-[calc(100%-1.25rem)] pointer-events-none"
+            >
+              <circle
+                cx="62"
+                cy="62"
+                r="58"
+                fill="none"
+                stroke="#F47721"
+                strokeOpacity="0.45"
+                strokeWidth="1.4"
+                strokeDasharray="10 7"
+              />
+            </svg>
+            {/* Official Transparent Scout Emblem with gentle float & gleam */}
+            <div className="scout-emblem-float scout-logo-shine relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-full flex items-center justify-center">
+              <img
+                src="/emblem-osn-transparent.png"
+                alt={t.brandTitle}
+                width={112}
+                height={112}
+                referrerPolicy="no-referrer"
+                decoding="async"
+                className="w-full h-full object-contain drop-shadow-[0_6px_14px_rgba(7,59,112,0.18)]"
+              />
+            </div>
+          </div>
+
+          <h1 className="font-[var(--font-display)] font-extrabold text-[1.4rem] sm:text-[1.65rem] text-[#073B70] leading-tight">
+            {renderCardTitle()}
+          </h1>
+          <p className="text-[13.5px] sm:text-[14.5px] font-semibold text-[#52657A] mt-1.5">
+            {t.brandTitle} — {t.brandSubtitle}
+          </p>
+        </div>
+
+        {/* Enlarged Dual Portal Role Switcher (Admin & Member) */}
+        <div className="px-6 sm:px-9 pt-5">
+          <div
+            role="tablist"
+            aria-label={isAr ? 'نوع تسجيل الدخول' : 'Type de connexion'}
+            className="grid grid-cols-2 gap-2 p-1.5 rounded-xl bg-[#EDF3FA] border border-[#D4E1F0]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={roleTab === 'admin'}
+              data-testid="role-tab-admin"
+              onClick={() => switchRoleTab('admin')}
+              className={`min-h-[48px] rounded-xl text-[14px] sm:text-[15px] font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                roleTab === 'admin'
+                  ? 'bg-[#073B70] text-white shadow-sm'
+                  : 'text-[#334E68] hover:text-[#073B70] hover:bg-white/60'
+              }`}
+            >
+              <LockIcon className="w-4 h-4 shrink-0" />
+              <span>{isAr ? 'بوابة الإدارة' : 'Administration'}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={roleTab === 'member'}
+              data-testid="role-tab-member"
+              onClick={() => switchRoleTab('member')}
+              className={`min-h-[48px] rounded-xl text-[14px] sm:text-[15px] font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                roleTab === 'member'
+                  ? 'bg-[#C4550B] text-white shadow-sm'
+                  : 'text-[#334E68] hover:text-[#073B70] hover:bg-white/60'
+              }`}
+            >
+              <UserCircleIcon className="w-4.5 h-4.5 shrink-0" />
+              <span>{isAr ? 'بوابة المنخرط' : 'Espace Adhérent'}</span>
+            </button>
           </div>
         </div>
 
-        {checkingSetup ? (
-          <div className="p-8 flex items-center justify-center gap-2 text-[13.5px] text-[var(--scout-text-muted)]">
-            <SpinnerIcon className="w-4 h-4 animate-spin text-[#073B70]" />
-            <span>
-              {lang === 'ar' ? 'جاري التحقق من حالة الحساب...' : 'Vérification du compte...'}
-            </span>
-          </div>
-        ) : requiresInitialSetup ? (
-          <form onSubmit={handleSetupSubmit} className="p-6 space-y-3.5" noValidate>
-            <div className="rounded-xl bg-[#F3F7FC] border border-[#D4E2F4] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#073B70]">
-              {lang === 'ar'
-                ? 'مرحباً بك: تم تصفير الإدارة، يرجى إنشاء حساب إدارة جديد الآن (اسم المستخدم وكلمة المرور) ليُحفظ مباشرة في قاعدة البيانات.'
-                : 'Bienvenue : créez maintenant votre nouveau compte administrateur pour le sauvegarder dans la base de données.'}
-            </div>
-
-            <div>
-              <label htmlFor="setup-username" className="scout-label">
-                {lang === 'ar' ? 'اسم المستخدم' : "Nom d'utilisateur"}
-              </label>
-              <div className="relative" dir="ltr">
-                <span className="absolute top-1/2 -translate-y-1/2 left-3 text-slate-400 pointer-events-none">
-                  <UserIcon className="w-4 h-4" />
+        {/* ===================== TAB 1: ADMIN LOGIN / SETUP ===================== */}
+        {roleTab === 'admin' && (
+          <>
+            {checkingSetup ? (
+              <div className="p-10 flex items-center justify-center gap-2.5 text-[14.5px] font-bold text-[#073B70]">
+                <SpinnerIcon className="w-5 h-5 animate-spin text-[#F47721]" />
+                <span>
+                  {isAr ? 'جاري تجهيز بوابة الإدارة...' : 'Préparation du portail admin...'}
                 </span>
-                <input
-                  id="setup-username"
-                  name="username"
-                  type="text"
-                  dir="ltr"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="admin"
-                  className="scout-input pl-10 pr-3 text-left font-medium"
-                />
               </div>
-            </div>
+            ) : requiresInitialSetup ? (
+              <form onSubmit={handleSetupSubmit} className="p-6 sm:p-9 pt-5 space-y-4" noValidate>
+                <div className="rounded-xl bg-[#F3F7FC] border border-[#D4E2F4] px-4 py-3 text-[13.5px] leading-relaxed text-[#073B70] font-medium">
+                  {isAr
+                    ? 'مرحباً بك: قم بإنشاء حساب إدارة جديد الآن (اسم المستخدم وكلمة المرور) ليُحفظ مباشرة في قاعدة البيانات.'
+                    : 'Bienvenue : créez maintenant votre nouveau compte administrateur pour le sauvegarder dans la base de données.'}
+                </div>
 
-            <div>
-              <label htmlFor="setup-password" className="scout-label">
-                {lang === 'ar' ? 'كلمة المرور الجديدة' : 'Nouveau mot de passe'}
-              </label>
-              <div className="relative" dir="ltr">
-                <span className="absolute top-1/2 -translate-y-1/2 left-3 text-slate-400 pointer-events-none">
-                  <LockIcon className="w-4 h-4" />
-                </span>
-                <input
-                  id="setup-password"
-                  name="new-password"
-                  type={showPassword ? 'text' : 'password'}
-                  dir="ltr"
-                  autoComplete="new-password"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••"
-                  className="scout-input pl-10 pr-11 text-left font-medium"
-                />
+                <div>
+                  <label htmlFor="setup-username" className="scout-label text-[13.5px] sm:text-[14px] mb-1.5">
+                    {isAr ? 'اسم المستخدم الإداري' : "Nom d'utilisateur"}
+                  </label>
+                  <div className="relative" dir="ltr">
+                    <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                      <UserIcon className="w-4.5 h-4.5" />
+                    </span>
+                    <input
+                      id="setup-username"
+                      name="username"
+                      type="text"
+                      dir="ltr"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="admin"
+                      className="scout-input min-h-[48px] sm:min-h-[50px] text-[15px] rounded-xl pl-11 pr-4 text-left font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="setup-password" className="scout-label text-[13.5px] sm:text-[14px] mb-1.5">
+                    {isAr ? 'كلمة المرور الجديدة' : 'Nouveau mot de passe'}
+                  </label>
+                  <div className="relative" dir="ltr">
+                    <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                      <LockIcon className="w-4.5 h-4.5" />
+                    </span>
+                    <input
+                      id="setup-password"
+                      name="new-password"
+                      type={showPassword ? 'text' : 'password'}
+                      dir="ltr"
+                      autoComplete="new-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••"
+                      className="scout-input min-h-[48px] sm:min-h-[50px] text-[15px] rounded-xl pl-11 pr-12 text-left font-medium"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide' : 'Show'}
+                      className="absolute top-1/2 -translate-y-1/2 right-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-[#073B70] transition-colors cursor-pointer"
+                    >
+                      {showPassword ? <EyeOffIcon className="w-4.5 h-4.5" /> : <EyeIcon className="w-4.5 h-4.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="setup-confirm-password" className="scout-label text-[13.5px] sm:text-[14px] mb-1.5">
+                    {isAr ? 'تأكيد كلمة المرور الجديدة' : 'Confirmer le mot de passe'}
+                  </label>
+                  <div className="relative" dir="ltr">
+                    <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                      <LockIcon className="w-4.5 h-4.5" />
+                    </span>
+                    <input
+                      id="setup-confirm-password"
+                      name="confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      dir="ltr"
+                      autoComplete="new-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="••••••"
+                      className="scout-input min-h-[48px] sm:min-h-[50px] text-[15px] rounded-xl pl-11 pr-12 text-left font-medium"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? 'Hide' : 'Show'}
+                      className="absolute top-1/2 -translate-y-1/2 right-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-[#073B70] transition-colors cursor-pointer"
+                    >
+                      {showConfirmPassword ? <EyeOffIcon className="w-4.5 h-4.5" /> : <EyeIcon className="w-4.5 h-4.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                {infoMsg && (
+                  <ScoutAlert variant="info" onDismiss={() => setInfoMsg(null)}>
+                    {infoMsg}
+                  </ScoutAlert>
+                )}
+
+                {errorMsg && (
+                  <ScoutAlert variant="error" onDismiss={() => setErrorMsg(null)}>
+                    {errorMsg}
+                  </ScoutAlert>
+                )}
+
                 <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={
-                    showPassword
-                      ? lang === 'ar'
-                        ? 'إخفاء كلمة المرور'
-                        : 'Masquer le mot de passe'
-                      : lang === 'ar'
-                      ? 'إظهار كلمة المرور'
-                      : 'Afficher le mot de passe'
-                  }
-                  className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md text-slate-400 hover:text-[#073B70] transition-colors cursor-pointer"
+                  type="submit"
+                  disabled={loading}
+                  className="scout-btn scout-btn-primary w-full min-h-[50px] sm:min-h-[52px] text-[15.5px] font-extrabold rounded-xl mt-2"
                 >
-                  {showPassword ? (
-                    <EyeOffIcon className="w-4 h-4" />
-                  ) : (
-                    <EyeIcon className="w-4 h-4" />
-                  )}
+                  {loading && <SpinnerIcon className="w-4.5 h-4.5 animate-spin shrink-0" />}
+                  <span>
+                    {loading
+                      ? isAr
+                        ? 'جاري الحفظ والدخول...'
+                        : 'Enregistrement...'
+                      : isAr
+                      ? 'إنشاء الحساب والدخول للإدارة'
+                      : 'Créer le compte et accéder'}
+                  </span>
+                  {!loading &&
+                    (isRtl ? (
+                      <ArrowLeftIcon className="w-4.5 h-4.5 shrink-0" />
+                    ) : (
+                      <ArrowRightIcon className="w-4.5 h-4.5 shrink-0" />
+                    ))}
                 </button>
-              </div>
-            </div>
+              </form>
+            ) : (
+              <form onSubmit={handleLoginSubmit} className="p-6 sm:p-9 pt-5 space-y-4" noValidate>
+                <div>
+                  <label htmlFor="admin-username" className="scout-label text-[13.5px] sm:text-[14px] mb-1.5">
+                    {isAr ? 'اسم مستخدم الإدارة' : "Nom d'utilisateur"}
+                  </label>
+                  <div className="relative" dir="ltr">
+                    <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                      <UserIcon className="w-4.5 h-4.5" />
+                    </span>
+                    <input
+                      id="admin-username"
+                      name="username"
+                      type="text"
+                      dir="ltr"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="admin"
+                      className="scout-input min-h-[48px] sm:min-h-[50px] text-[15px] rounded-xl pl-11 pr-4 text-left font-medium"
+                    />
+                  </div>
+                </div>
 
-            <div>
-              <label htmlFor="setup-confirm-password" className="scout-label">
-                {lang === 'ar' ? 'تأكيد كلمة المرور الجديدة' : 'Confirmer le mot de passe'}
-              </label>
-              <div className="relative" dir="ltr">
-                <span className="absolute top-1/2 -translate-y-1/2 left-3 text-slate-400 pointer-events-none">
-                  <LockIcon className="w-4 h-4" />
-                </span>
-                <input
-                  id="setup-confirm-password"
-                  name="confirm-password"
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  dir="ltr"
-                  autoComplete="new-password"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••"
-                  className="scout-input pl-10 pr-11 text-left font-medium"
-                />
+                <div>
+                  <label htmlFor="admin-password" className="scout-label text-[13.5px] sm:text-[14px] mb-1.5">
+                    {isAr ? 'كلمة مرور الإدارة' : 'Mot de passe'}
+                  </label>
+                  <div className="relative" dir="ltr">
+                    <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                      <LockIcon className="w-4.5 h-4.5" />
+                    </span>
+                    <input
+                      id="admin-password"
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      dir="ltr"
+                      autoComplete="current-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="scout-input min-h-[48px] sm:min-h-[50px] text-[15px] rounded-xl pl-11 pr-12 text-left font-medium"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide' : 'Show'}
+                      className="absolute top-1/2 -translate-y-1/2 right-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-[#073B70] transition-colors cursor-pointer"
+                    >
+                      {showPassword ? <EyeOffIcon className="w-4.5 h-4.5" /> : <EyeIcon className="w-4.5 h-4.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                {infoMsg && (
+                  <ScoutAlert variant="info" onDismiss={() => setInfoMsg(null)}>
+                    {infoMsg}
+                  </ScoutAlert>
+                )}
+
+                {errorMsg && (
+                  <ScoutAlert variant="error" onDismiss={() => setErrorMsg(null)}>
+                    {errorMsg}
+                  </ScoutAlert>
+                )}
+
                 <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword((prev) => !prev)}
-                  aria-label={
-                    showConfirmPassword
-                      ? lang === 'ar'
-                        ? 'إخفاء تأكيد كلمة المرور'
-                        : 'Masquer la confirmation'
-                      : lang === 'ar'
-                      ? 'إظهار تأكيد كلمة المرور'
-                      : 'Afficher la confirmation'
-                  }
-                  className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md text-slate-400 hover:text-[#073B70] transition-colors cursor-pointer"
+                  type="submit"
+                  disabled={loading}
+                  className="scout-btn scout-btn-navy w-full min-h-[50px] sm:min-h-[52px] text-[15.5px] font-extrabold rounded-xl mt-2"
                 >
-                  {showConfirmPassword ? (
-                    <EyeOffIcon className="w-4 h-4" />
-                  ) : (
-                    <EyeIcon className="w-4 h-4" />
-                  )}
+                  {loading && <SpinnerIcon className="w-4.5 h-4.5 animate-spin shrink-0" />}
+                  <span>
+                    {loading ? (isAr ? 'جاري الدخول...' : 'Connexion...') : t.adminSignIn}
+                  </span>
+                  {!loading &&
+                    (isRtl ? (
+                      <ArrowLeftIcon className="w-4.5 h-4.5 shrink-0" />
+                    ) : (
+                      <ArrowRightIcon className="w-4.5 h-4.5 shrink-0" />
+                    ))}
                 </button>
-              </div>
-            </div>
-
-            {infoMsg && (
-              <ScoutAlert
-                variant="info"
-                onDismiss={() => setInfoMsg(null)}
-                dismissLabel={lang === 'ar' ? 'إغلاق التنبيه' : 'Fermer'}
-              >
-                {infoMsg}
-              </ScoutAlert>
+              </form>
             )}
-
-            {errorMsg && (
-              <ScoutAlert
-                variant="error"
-                onDismiss={() => setErrorMsg(null)}
-                dismissLabel={lang === 'ar' ? 'إغلاق التنبيه' : 'Fermer'}
-              >
-                {errorMsg}
-              </ScoutAlert>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="scout-btn scout-btn-primary w-full mt-1"
-            >
-              {loading && <SpinnerIcon className="w-4 h-4 animate-spin shrink-0" />}
-              <span>
-                {loading
-                  ? lang === 'ar'
-                    ? 'جاري الحفظ والدخول...'
-                    : 'Enregistrement...'
-                  : lang === 'ar'
-                  ? 'إنشاء الحساب والدخول للإدارة'
-                  : 'Créer le compte et accéder'}
-              </span>
-              {!loading &&
-                (isRtl ? (
-                  <ArrowLeftIcon className="w-4 h-4 shrink-0" />
-                ) : (
-                  <ArrowRightIcon className="w-4 h-4 shrink-0" />
-                ))}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleLoginSubmit} className="p-6 space-y-3.5" noValidate>
-            <div>
-              <label htmlFor="admin-username" className="scout-label">
-                {lang === 'ar' ? 'اسم المستخدم' : "Nom d'utilisateur"}
-              </label>
-              <div className="relative" dir="ltr">
-                <span className="absolute top-1/2 -translate-y-1/2 left-3 text-slate-400 pointer-events-none">
-                  <UserIcon className="w-4 h-4" />
-                </span>
-                <input
-                  id="admin-username"
-                  name="username"
-                  type="text"
-                  dir="ltr"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="admin"
-                  className="scout-input pl-10 pr-3 text-left font-medium"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="admin-password" className="scout-label">
-                {lang === 'ar' ? 'كلمة المرور' : 'Mot de passe'}
-              </label>
-              <div className="relative" dir="ltr">
-                <span className="absolute top-1/2 -translate-y-1/2 left-3 text-slate-400 pointer-events-none">
-                  <LockIcon className="w-4 h-4" />
-                </span>
-                <input
-                  id="admin-password"
-                  name="password"
-                  type={showPassword ? 'text' : 'password'}
-                  dir="ltr"
-                  autoComplete="current-password"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="scout-input pl-10 pr-11 text-left font-medium"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={
-                    showPassword
-                      ? lang === 'ar'
-                        ? 'إخفاء كلمة المرور'
-                        : 'Masquer le mot de passe'
-                      : lang === 'ar'
-                      ? 'إظهار كلمة المرور'
-                      : 'Afficher le mot de passe'
-                  }
-                  className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-md text-slate-400 hover:text-[#073B70] transition-colors cursor-pointer"
-                >
-                  {showPassword ? (
-                    <EyeOffIcon className="w-4 h-4" />
-                  ) : (
-                    <EyeIcon className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {infoMsg && (
-              <ScoutAlert
-                variant="info"
-                onDismiss={() => setInfoMsg(null)}
-                dismissLabel={lang === 'ar' ? 'إغلاق التنبيه' : 'Fermer'}
-              >
-                {infoMsg}
-              </ScoutAlert>
-            )}
-
-            {errorMsg && (
-              <ScoutAlert
-                variant="error"
-                onDismiss={() => setErrorMsg(null)}
-                dismissLabel={lang === 'ar' ? 'إغلاق التنبيه' : 'Fermer'}
-              >
-                {errorMsg}
-              </ScoutAlert>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="scout-btn scout-btn-navy w-full mt-1"
-            >
-              {loading && <SpinnerIcon className="w-4 h-4 animate-spin shrink-0" />}
-              <span>
-                {loading
-                  ? lang === 'ar'
-                    ? 'جاري الدخول...'
-                    : 'Connexion...'
-                  : t.adminSignIn}
-              </span>
-              {!loading &&
-                (isRtl ? (
-                  <ArrowLeftIcon className="w-4 h-4 shrink-0" />
-                ) : (
-                  <ArrowRightIcon className="w-4 h-4 shrink-0" />
-                ))}
-            </button>
-          </form>
+          </>
         )}
 
-        {/* Minimal footer notice & Admin App install */}
-        <div className="px-5 py-3 bg-[#F7F9FC] border-t border-[var(--scout-border-subtle)] flex items-center justify-between gap-2 text-[12px] text-[var(--scout-text-muted)]">
+        {/* ===================== TAB 2: MEMBER LOGIN / SIGNUP / PASSWORD RESET ===================== */}
+        {roleTab === 'member' && (
+          <div className="p-6 sm:p-9 pt-5 space-y-4.5">
+            {/* Large Enlarged Member Sub-Mode Switcher */}
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#FFF6EE] border border-[#F47721]/25">
+              <button
+                type="button"
+                data-testid="member-mode-login"
+                onClick={() => switchMemberMode('login')}
+                className={`min-h-[40px] px-2 rounded-lg text-[12.5px] sm:text-[13px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  memberMode === 'login'
+                    ? 'bg-[#C4550B] text-white shadow-xs'
+                    : 'text-[#073B70] hover:bg-white/80'
+                }`}
+              >
+                <UserCircleIcon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{isAr ? 'تسجيل الدخول' : 'Connexion'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="member-mode-signup"
+                onClick={() => switchMemberMode('signup')}
+                className={`min-h-[40px] px-2 rounded-lg text-[12.5px] sm:text-[13px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  memberMode === 'signup'
+                    ? 'bg-[#C4550B] text-white shadow-xs'
+                    : 'text-[#073B70] hover:bg-white/80'
+                }`}
+              >
+                <UserPlusIcon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{isAr ? 'إنشاء حساب' : 'Créer compte'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="member-mode-reset"
+                onClick={() => switchMemberMode('reset')}
+                className={`min-h-[40px] px-2 rounded-lg text-[12.5px] sm:text-[13px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  memberMode === 'reset'
+                    ? 'bg-[#C4550B] text-white shadow-xs'
+                    : 'text-[#073B70] hover:bg-white/80'
+                }`}
+              >
+                <RotateCcwIcon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{isAr ? 'تعيين كلمة السر' : 'Mot de passe'}</span>
+              </button>
+            </div>
+
+            {memberMode === 'login' && (
+              <form onSubmit={handleMemberLogin} className="space-y-4" noValidate>
+                <div>
+                  <label htmlFor="member-login-username" className="scout-label text-[13.5px] sm:text-[14px] mb-1.5">
+                    {isAr ? 'اسم المنخرط (المستخدم)' : "Nom d'utilisateur"}
+                  </label>
+                  <div className="relative" dir="ltr">
+                    <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                      <UserIcon className="w-4.5 h-4.5" />
+                    </span>
+                    <input
+                      id="member-login-username"
+                      type="text"
+                      dir="ltr"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={memberUsername}
+                      onChange={(e) => setMemberUsername(e.target.value)}
+                      placeholder="scout_name"
+                      className="scout-input min-h-[48px] sm:min-h-[50px] text-[15px] rounded-xl pl-11 pr-4 text-left font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="member-login-password" className="scout-label text-[13.5px] sm:text-[14px] mb-1.5">
+                    {isAr ? 'كلمة السر' : 'Mot de passe'}
+                  </label>
+                  <div className="relative" dir="ltr">
+                    <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                      <LockIcon className="w-4.5 h-4.5" />
+                    </span>
+                    <input
+                      id="member-login-password"
+                      type={showMemberPassword ? 'text' : 'password'}
+                      dir="ltr"
+                      autoComplete="current-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={memberPassword}
+                      onChange={(e) => setMemberPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="scout-input min-h-[48px] sm:min-h-[50px] text-[15px] rounded-xl pl-11 pr-12 text-left font-medium"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowMemberPassword((v) => !v)}
+                      aria-label={showMemberPassword ? 'Hide' : 'Show'}
+                      className="absolute top-1/2 -translate-y-1/2 right-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-[#073B70] cursor-pointer"
+                    >
+                      {showMemberPassword ? <EyeOffIcon className="w-4.5 h-4.5" /> : <EyeIcon className="w-4.5 h-4.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                {infoMsg && (
+                  <ScoutAlert variant="info" onDismiss={() => setInfoMsg(null)}>
+                    {infoMsg}
+                  </ScoutAlert>
+                )}
+                {successMsg && (
+                  <ScoutAlert variant="success" onDismiss={() => setSuccessMsg(null)}>
+                    {successMsg}
+                  </ScoutAlert>
+                )}
+                {errorMsg && (
+                  <ScoutAlert variant="error" onDismiss={() => setErrorMsg(null)}>
+                    {errorMsg}
+                  </ScoutAlert>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="scout-btn bg-[#C4550B] hover:bg-[#A64608] text-white w-full min-h-[50px] sm:min-h-[52px] text-[15.5px] font-extrabold rounded-xl mt-2"
+                >
+                  {loading && <SpinnerIcon className="w-4.5 h-4.5 animate-spin shrink-0" />}
+                  <span>
+                    {loading
+                      ? isAr
+                        ? 'جاري تسجيل الدخول...'
+                        : 'Connexion...'
+                      : isAr
+                      ? 'دخول لفضاء المنخرط'
+                      : 'Accéder à mon espace'}
+                  </span>
+                  {!loading &&
+                    (isRtl ? (
+                      <ArrowLeftIcon className="w-4.5 h-4.5 shrink-0" />
+                    ) : (
+                      <ArrowRightIcon className="w-4.5 h-4.5 shrink-0" />
+                    ))}
+                </button>
+              </form>
+            )}
+
+            {memberMode === 'signup' && (
+              <form onSubmit={handleMemberSignupRequest} className="space-y-3.5" noValidate>
+                <div className="rounded-xl bg-[#F3F7FC] border border-[#D4E2F4] px-4 py-2.5 text-[13px] text-[#073B70] font-medium leading-relaxed">
+                  {isAr
+                    ? 'يُرسل طلب إنشاء الحساب إلى الإدارة للموافقة وتفعيله مباشرة.'
+                    : "La demande sera activée après approbation par l'administration."}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="member-signup-code" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'رمز التتبع *' : 'Code de suivi *'}
+                    </label>
+                    <div className="relative" dir="ltr">
+                      <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                        <FileTextIcon className="w-4.5 h-4.5" />
+                      </span>
+                      <input
+                        id="member-signup-code"
+                        type="text"
+                        dir="ltr"
+                        required
+                        value={memberTrackingCode}
+                        onChange={(e) => setMemberTrackingCode(e.target.value.toUpperCase())}
+                        placeholder="OSN-JS-2026-0001"
+                        className="scout-input min-h-[48px] text-[14px] rounded-xl pl-11 pr-3 text-left font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="member-signup-phone" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'رقم الهاتف المسجل *' : 'Téléphone *'}
+                    </label>
+                    <input
+                      id="member-signup-phone"
+                      type="tel"
+                      dir="ltr"
+                      required
+                      value={memberPhone}
+                      onChange={(e) => setMemberPhone(e.target.value)}
+                      placeholder="06XXXXXXXX"
+                      className="scout-input min-h-[48px] text-[14px] rounded-xl px-4 text-left font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="member-signup-user" className="scout-label text-[13.5px] mb-1.5">
+                    {isAr ? 'اسم المستخدم المطلوب *' : "Nom d'utilisateur souhaité *"}
+                  </label>
+                  <div className="relative" dir="ltr">
+                    <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                      <UserIcon className="w-4.5 h-4.5" />
+                    </span>
+                    <input
+                      id="member-signup-user"
+                      type="text"
+                      dir="ltr"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={memberUsername}
+                      onChange={(e) => setMemberUsername(e.target.value)}
+                      placeholder="ahmed_scout"
+                      className="scout-input min-h-[48px] text-[15px] rounded-xl pl-11 pr-4 text-left font-medium"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="member-signup-pass" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'كلمة المرور *' : 'Mot de passe *'}
+                    </label>
+                    <div className="relative" dir="ltr">
+                      <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                        <LockIcon className="w-4.5 h-4.5" />
+                      </span>
+                      <input
+                        id="member-signup-pass"
+                        type={showMemberPassword ? 'text' : 'password'}
+                        dir="ltr"
+                        autoComplete="new-password"
+                        required
+                        value={memberPassword}
+                        onChange={(e) => setMemberPassword(e.target.value)}
+                        placeholder="••••••"
+                        className="scout-input min-h-[48px] text-[15px] rounded-xl pl-11 pr-11 text-left"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowMemberPassword((v) => !v)}
+                        className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[38px] min-h-[38px] flex items-center justify-center text-slate-400 hover:text-[#073B70] cursor-pointer"
+                      >
+                        {showMemberPassword ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="member-signup-confirm" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'تأكيد كلمة المرور *' : 'Confirmation *'}
+                    </label>
+                    <div className="relative" dir="ltr">
+                      <span className="absolute top-1/2 -translate-y-1/2 left-3.5 text-slate-400 pointer-events-none">
+                        <LockIcon className="w-4.5 h-4.5" />
+                      </span>
+                      <input
+                        id="member-signup-confirm"
+                        type={showMemberConfirm ? 'text' : 'password'}
+                        dir="ltr"
+                        autoComplete="new-password"
+                        required
+                        value={memberConfirmPassword}
+                        onChange={(e) => setMemberConfirmPassword(e.target.value)}
+                        placeholder="••••••"
+                        className="scout-input min-h-[48px] text-[15px] rounded-xl pl-11 pr-11 text-left"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowMemberConfirm((v) => !v)}
+                        className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[38px] min-h-[38px] flex items-center justify-center text-slate-400 hover:text-[#073B70] cursor-pointer"
+                      >
+                        {showMemberConfirm ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {successMsg && (
+                  <ScoutAlert variant="success" onDismiss={() => setSuccessMsg(null)}>
+                    {successMsg}
+                  </ScoutAlert>
+                )}
+                {errorMsg && (
+                  <ScoutAlert variant="error" onDismiss={() => setErrorMsg(null)}>
+                    {errorMsg}
+                  </ScoutAlert>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="scout-btn bg-[#C4550B] hover:bg-[#A64608] text-white w-full min-h-[50px] sm:min-h-[52px] text-[15.5px] font-extrabold rounded-xl mt-2"
+                >
+                  {loading && <SpinnerIcon className="w-4.5 h-4.5 animate-spin shrink-0" />}
+                  <span>
+                    {loading
+                      ? isAr
+                        ? 'جاري إرسال الطلب...'
+                        : 'Envoi en cours...'
+                      : isAr
+                      ? 'إرسال الطلب للإدارة'
+                      : "Envoyer à l'administration"}
+                  </span>
+                </button>
+              </form>
+            )}
+
+            {memberMode === 'reset' && (
+              <form onSubmit={handleMemberPasswordResetRequest} className="space-y-3.5" noValidate>
+                <div className="rounded-xl bg-[#F3F7FC] border border-[#D4E2F4] px-4 py-2.5 text-[13px] text-[#073B70] font-medium leading-relaxed">
+                  {isAr
+                    ? 'يُرسل طلب تعيين كلمة المرور الجديدة إلى الإدارة لتفعيله.'
+                    : "La demande sera activée après validation par l'administration."}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="member-reset-code" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'رمز التتبع *' : 'Code de suivi *'}
+                    </label>
+                    <input
+                      id="member-reset-code"
+                      type="text"
+                      dir="ltr"
+                      required
+                      value={memberTrackingCode}
+                      onChange={(e) => setMemberTrackingCode(e.target.value.toUpperCase())}
+                      placeholder="OSN-JS-2026-0001"
+                      className="scout-input min-h-[48px] text-[14px] rounded-xl px-4 text-left font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="member-reset-phone" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'رقم الهاتف المسجل *' : 'Téléphone *'}
+                    </label>
+                    <input
+                      id="member-reset-phone"
+                      type="tel"
+                      dir="ltr"
+                      required
+                      value={memberPhone}
+                      onChange={(e) => setMemberPhone(e.target.value)}
+                      placeholder="06XXXXXXXX"
+                      className="scout-input min-h-[48px] text-[14px] rounded-xl px-4 text-left font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="member-reset-user" className="scout-label text-[13.5px] mb-1.5">
+                    {isAr ? 'اسم المستخدم *' : "Nom d'utilisateur *"}
+                  </label>
+                  <input
+                    id="member-reset-user"
+                    type="text"
+                    dir="ltr"
+                    required
+                    value={memberUsername}
+                    onChange={(e) => setMemberUsername(e.target.value)}
+                    placeholder="ahmed_scout"
+                    className="scout-input min-h-[48px] text-[15px] rounded-xl px-4 text-left font-medium"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="member-reset-pass" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'كلمة المرور الجديدة *' : 'Nouveau mot de passe *'}
+                    </label>
+                    <div className="relative" dir="ltr">
+                      <input
+                        id="member-reset-pass"
+                        type={showMemberPassword ? 'text' : 'password'}
+                        dir="ltr"
+                        autoComplete="new-password"
+                        required
+                        value={memberPassword}
+                        onChange={(e) => setMemberPassword(e.target.value)}
+                        placeholder="••••••"
+                        className="scout-input min-h-[48px] text-[15px] rounded-xl px-4 pr-11 text-left"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowMemberPassword((v) => !v)}
+                        className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[38px] min-h-[38px] flex items-center justify-center text-slate-400 hover:text-[#073B70] cursor-pointer"
+                      >
+                        {showMemberPassword ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="member-reset-confirm" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'تأكيد كلمة المرور *' : 'Confirmation *'}
+                    </label>
+                    <div className="relative" dir="ltr">
+                      <input
+                        id="member-reset-confirm"
+                        type={showMemberConfirm ? 'text' : 'password'}
+                        dir="ltr"
+                        autoComplete="new-password"
+                        required
+                        value={memberConfirmPassword}
+                        onChange={(e) => setMemberConfirmPassword(e.target.value)}
+                        placeholder="••••••"
+                        className="scout-input min-h-[48px] text-[15px] rounded-xl px-4 pr-11 text-left"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowMemberConfirm((v) => !v)}
+                        className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[38px] min-h-[38px] flex items-center justify-center text-slate-400 hover:text-[#073B70] cursor-pointer"
+                      >
+                        {showMemberConfirm ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {successMsg && (
+                  <ScoutAlert variant="success" onDismiss={() => setSuccessMsg(null)}>
+                    {successMsg}
+                  </ScoutAlert>
+                )}
+                {errorMsg && (
+                  <ScoutAlert variant="error" onDismiss={() => setErrorMsg(null)}>
+                    {errorMsg}
+                  </ScoutAlert>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="scout-btn scout-btn-navy w-full min-h-[50px] sm:min-h-[52px] text-[15.5px] font-extrabold rounded-xl mt-2"
+                >
+                  {loading && <SpinnerIcon className="w-4.5 h-4.5 animate-spin shrink-0" />}
+                  <span>
+                    {loading
+                      ? isAr
+                        ? 'جاري الإرسال...'
+                        : 'Envoi...'
+                      : isAr
+                      ? 'إرسال طلب تعيين كلمة المرور'
+                      : 'Envoyer la demande'}
+                  </span>
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* Footer notice & App install */}
+        <div className="px-6 sm:px-9 py-3.5 bg-[#F7F9FC] border-t border-[var(--scout-border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[var(--scout-text-muted)]">
           <div className="flex items-center gap-1.5 min-w-0">
             <LockIcon className="w-3.5 h-3.5 text-[#073B70] shrink-0" />
-            <span className="truncate">
-              {lang === 'ar'
-                ? 'ولوج مخصص للإدارة فقط'
-                : 'Accès réservé'}
+            <span className="truncate font-semibold">
+              {isMemberAction
+                ? isAr
+                  ? 'بوابة المنخرطين المؤمنة — منظمة الكشاف الوطني'
+                  : 'Portail adhérents sécurisé'
+                : isAr
+                ? 'بوابة الإدارة والمنخرطين — منظمة الكشاف الوطني'
+                : 'Portail Administration & Adhérents'}
             </span>
           </div>
           <PWAInstallButton lang={lang} variant="compact" className="shrink-0" />

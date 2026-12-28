@@ -28,6 +28,13 @@ import {
   type SiteImages,
 } from './types/scout';
 import { isValidTrackingCode, normalizeTrackingCode } from './utils/validation';
+import { playClickSound } from './utils/soundEffects';
+
+function detectAdminAppOnly(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('app') === 'admin';
+}
 
 function lazyWithRetry<T extends ComponentType<any>>(
   loader: () => Promise<{ default: T }>
@@ -87,8 +94,9 @@ function readCachedBootstrap(): CachedBootstrap | null {
 
 export default function App() {
   const initialCache = readCachedBootstrap();
+  const [adminAppOnly, setAdminAppOnly] = useState<boolean>(() => detectAdminAppOnly());
   const [lang, setLang] = useState<Language>('ar');
-  const [activeView, setActiveView] = useState<PageView>('home');
+  const [activeView, setActiveView] = useState<PageView>(() => (detectAdminAppOnly() ? 'admin' : 'home'));
   const [trackCode, setTrackCode] = useState('');
   const [stats, setStats] = useState<DelegationStats>(initialCache?.stats ?? DEFAULT_STATS);
   const [settings, setSettings] = useState<DelegationSettings>(initialCache?.settings ?? DEFAULT_SETTINGS);
@@ -110,10 +118,43 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-  }, [lang]);
+    if (adminAppOnly) {
+      document.title =
+        lang === 'ar'
+          ? 'منظمة الكشاف الوطني — تطبيق الإدارة والمنخرطين'
+          : 'OSN Jemaat Shaim — Administration';
+    }
+  }, [lang, adminAppOnly]);
 
-  // Support QR code deep-link (/?track=...) and installed Admin app deep-link (/?view=admin)
+  // Sync manifest & title between full platform (Add to Home Screen) and dedicated Admin App
   useEffect(() => {
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    const isAdminRoute = adminAppOnly || activeView === 'admin';
+
+    if (manifestLink) {
+      const targetHref = isAdminRoute ? '/admin-manifest.webmanifest' : '/manifest.webmanifest';
+      if (manifestLink.getAttribute('href') !== targetHref) {
+        manifestLink.setAttribute('href', targetHref);
+      }
+    }
+    if (appleTitle) {
+      appleTitle.setAttribute(
+        'content',
+        isAdminRoute ? (lang === 'ar' ? 'الكشاف إدارة' : 'OSN Admin') : lang === 'ar' ? 'الكشاف الوطني' : 'OSN Scout'
+      );
+    }
+  }, [adminAppOnly, activeView, lang]);
+
+  // Support QR code deep-link (/?track=...) and dedicated Admin App deep-link (/?view=admin&app=admin)
+  useEffect(() => {
+    const locked = detectAdminAppOnly();
+    setAdminAppOnly(locked);
+    if (locked) {
+      setActiveView('admin');
+      return;
+    }
+
     const params = new URLSearchParams(window.location.search);
     const paramView = params.get('view');
     if (paramView === 'admin' || paramView === 'register' || paramView === 'track') {
@@ -182,7 +223,34 @@ export default function App() {
     loadPublicData();
   }, []);
 
+  useEffect(() => {
+    const handleGlobalClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const interactive = target.closest(
+        'button, a, [role="tab"], summary, input[type="checkbox"], input[type="radio"]'
+      ) as HTMLElement | null;
+      if (!interactive) return;
+      if (interactive.hasAttribute('disabled') || interactive.getAttribute('aria-disabled') === 'true') {
+        return;
+      }
+      if (interactive.hasAttribute('data-sound-toggle')) {
+        return;
+      }
+      playClickSound();
+    };
+
+    document.addEventListener('click', handleGlobalClick, true);
+    return () => {
+      document.removeEventListener('click', handleGlobalClick, true);
+    };
+  }, []);
+
   const handleNavigate = (view: PageView) => {
+    if (adminAppOnly) {
+      setActiveView('admin');
+      return;
+    }
     setActiveView(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -200,18 +268,21 @@ export default function App() {
     handleNavigate('track');
   };
 
+  const currentView: PageView = adminAppOnly ? 'admin' : activeView;
+
   return (
     <ErrorBoundary>
       <div className="scout-app-shell">
         <Header
           lang={lang}
-          activeView={activeView}
+          activeView={currentView}
+          adminAppOnly={adminAppOnly}
           onNavigate={handleNavigate}
           onToggleLang={handleToggleLang}
         />
 
         <main className="flex-1 flex flex-col">
-          {activeView === 'home' && (
+          {currentView === 'home' && (
             <div key="home" className="scout-view-enter">
               <HeroSection
                 lang={lang}
@@ -236,7 +307,7 @@ export default function App() {
             </div>
           )}
 
-          {activeView === 'register' && (
+          {currentView === 'register' && (
             <div key="register" className="scout-section-canvas min-h-[calc(100dvh-120px)] scout-view-enter">
               <div className="scout-container relative z-10 pt-5 max-w-6xl">
                 <button
@@ -264,7 +335,7 @@ export default function App() {
             </div>
           )}
 
-          {activeView === 'track' && (
+          {currentView === 'track' && (
             <div key="track" className="scout-view-enter flex-1 flex flex-col">
               <Suspense fallback={<ViewLoadingFallback lang={lang} />}>
                 <TrackRequest lang={lang} initialCode={trackCode} />
@@ -272,7 +343,7 @@ export default function App() {
             </div>
           )}
 
-          {activeView === 'admin' && (
+          {currentView === 'admin' && (
             <div key="admin" className="scout-view-enter flex-1 flex flex-col">
               <Suspense fallback={<ViewLoadingFallback lang={lang} />}>
                 <AdminDashboard
@@ -295,13 +366,15 @@ export default function App() {
           )}
         </main>
 
-        <Footer
-          lang={lang}
-          settings={settings}
-          opinionsSummary={opinionsSummary}
-          onOpinionsUpdated={setOpinionsSummary}
-          showOpinions={activeView === 'home'}
-        />
+        {!adminAppOnly && (
+          <Footer
+            lang={lang}
+            settings={settings}
+            opinionsSummary={opinionsSummary}
+            onOpinionsUpdated={setOpinionsSummary}
+            showOpinions={currentView === 'home'}
+          />
+        )}
         <OfflineIndicator lang={lang} />
       </div>
     </ErrorBoundary>

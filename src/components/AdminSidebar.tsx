@@ -2,6 +2,7 @@ import type { Language } from '../types/scout';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   BarChartIcon,
+  BookOpenIcon,
   BriefcaseIcon,
   BuildingIcon,
   CalendarCheckIcon,
@@ -15,6 +16,7 @@ import {
   SolidMegaphoneIcon,
   TableIcon,
   TentIcon,
+  UserCircleIcon,
   UserPlusIcon,
 } from './ScoutIcons';
 
@@ -22,9 +24,11 @@ export type AdminTabId =
   | 'registrations'
   | 'intake'
   | 'roster'
+  | 'member-accounts'
   | 'activities'
   | 'activities-gallery'
   | 'news'
+  | 'member-content'
   | 'camps'
   | 'attendance'
   | 'reports'
@@ -54,6 +58,7 @@ interface AdminSidebarProps {
   registrationsCount: number;
   pendingCount: number;
   approvedCount: number;
+  memberPendingCount?: number;
   onSignOut: () => void;
 }
 
@@ -65,12 +70,16 @@ function getNavIcon(id: AdminTabId, className: string) {
       return <UserPlusIcon className={className} />;
     case 'roster':
       return <TableIcon className={className} />;
+    case 'member-accounts':
+      return <UserCircleIcon className={className} />;
     case 'activities':
       return <CalendarCheckIcon className={className} />;
     case 'activities-gallery':
       return <CameraIcon className={className} />;
     case 'news':
       return <SolidMegaphoneIcon className={className} />;
+    case 'member-content':
+      return <BookOpenIcon className={className} />;
     case 'camps':
       return <TentIcon className={className} />;
     case 'attendance':
@@ -114,6 +123,14 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     group: 'members',
   },
   {
+    id: 'member-accounts',
+    labelAr: 'حسابات المنخرطين',
+    labelFr: 'Comptes adhérents',
+    descAr: 'الموافقة على طلبات إنشاء حسابات المنخرطين وطلبات تعيين كلمات المرور وتفعيلها.',
+    descFr: 'Validation et activation des comptes adhérents et réinitialisations.',
+    group: 'members',
+  },
+  {
     id: 'activities',
     labelAr: 'الأنشطة والتداريب والوثائق',
     labelFr: 'Activités & formations',
@@ -135,6 +152,14 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     labelFr: 'Actualités & annonces',
     descAr: 'إضافة وتعديل ونشر البلاغات والأخبار التي تظهر في الصفحة الرئيسية للمنصة.',
     descFr: 'Rédaction, édition et publication des actualités du portail public.',
+    group: 'programs',
+  },
+  {
+    id: 'member-content',
+    labelAr: 'محتوى بوابة المنخرط',
+    labelFr: 'Contenu adhérents',
+    descAr: 'نشر وتدبير الإخبارات، قرارات المنظمة، والأناشيد الكشفية داخل فضاء المنخرطين.',
+    descFr: 'Gestion des avis, décisions de l’organisation et chants scouts.',
     group: 'programs',
   },
   {
@@ -213,6 +238,7 @@ export function AdminSidebar({
   registrationsCount,
   pendingCount,
   approvedCount,
+  memberPendingCount = 0,
   onSignOut,
 }: AdminSidebarProps) {
   const isAr = lang === 'ar';
@@ -295,6 +321,10 @@ export function AdminSidebar({
                         : `${registrationsCount}`
                       : item.id === 'roster'
                       ? `${registrationsCount}`
+                      : item.id === 'member-accounts'
+                      ? memberPendingCount > 0
+                        ? `${memberPendingCount}`
+                        : null
                       : item.id === 'attendance'
                       ? `${approvedCount}`
                       : null;

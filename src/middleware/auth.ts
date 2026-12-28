@@ -1,11 +1,18 @@
 import type { NextFunction, Request, Response } from 'express';
-import { verifyAdminSessionToken, type AdminSessionPayload } from '../lib/adminAuth.ts';
+import { getMemberCredentialByUsername } from '../db/queries.ts';
+import {
+  verifyAdminSessionToken,
+  verifyMemberSessionToken,
+  type AdminSessionPayload,
+  type MemberSessionPayload,
+} from '../lib/adminAuth.ts';
 import { adminAuth, type DecodedIdToken } from '../lib/firebase-admin.ts';
 import { ADMIN_EMAIL } from '../types/scout.ts';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
   adminSession?: AdminSessionPayload;
+  memberSession?: MemberSessionPayload;
 }
 
 export const requireAuth = async (
@@ -78,5 +85,42 @@ export const requireAdmin = async (
   } catch (error) {
     console.warn('Rejected invalid or expired Firebase admin token:', error instanceof Error ? error.message : error);
     res.status(401).json({ error: 'Unauthorized: Invalid or expired session' });
+  }
+};
+
+export const requireMember = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Unauthorized: Missing token' });
+    return;
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    res.status(401).json({ error: 'Unauthorized: Empty token' });
+    return;
+  }
+
+  const session = verifyMemberSessionToken(token);
+  if (!session) {
+    res.status(401).json({ error: 'Unauthorized: Invalid or expired member session' });
+    return;
+  }
+
+  try {
+    const account = await getMemberCredentialByUsername(session.sub);
+    if (!account || !account.isActive || account.status !== 'active' || account.trackingCode !== session.trackingCode) {
+      res.status(403).json({ error: 'Forbidden: Member account is not active' });
+      return;
+    }
+    req.memberSession = session;
+    next();
+  } catch (error) {
+    console.error('Error verifying member account state:', error);
+    res.status(500).json({ error: 'Unable to verify member session' });
   }
 };

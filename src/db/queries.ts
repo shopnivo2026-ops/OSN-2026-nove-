@@ -6,6 +6,7 @@ import {
   delegationMedia,
   delegationSettings,
   delegationStats,
+  memberContent,
   memberCredentials,
   portalActivities,
   portalNews,
@@ -21,6 +22,11 @@ import {
   type ApplicationStatus,
   type DelegationSettings,
   type DelegationStats,
+  type MemberAccountStatus,
+  type MemberAccountSummary,
+  type MemberContentKind,
+  type MemberContentRecord,
+  type MemberProfileUpdatePayload,
   type OpinionsSummary,
   type PortalActivityRecord,
   type PortalNewsRecord,
@@ -552,6 +558,7 @@ export async function resetAdminDataPreservingSettingsAndMedia(): Promise<Delega
   return withDbRetry('resetAdminDataPreservingSettingsAndMedia', () =>
     db.transaction(async (tx) => {
       await tx.delete(memberCredentials);
+      await tx.delete(memberContent);
       await tx.delete(registrations);
       await tx.delete(scoutOpinions);
       await tx.delete(portalActivities);
@@ -724,7 +731,8 @@ export async function upsertMemberCredential(
   passwordHash: string,
   trackingCode: string,
   fullName: string,
-  isActive = true
+  isActive = true,
+  status: MemberAccountStatus = isActive ? 'active' : 'pending'
 ) {
   const cleanUser = username.trim().toLowerCase();
   return withDbRetry('upsertMemberCredential', async () => {
@@ -733,18 +741,24 @@ export async function upsertMemberCredential(
       .values({
         username: cleanUser,
         passwordHash,
+        pendingPasswordHash: null,
         trackingCode,
         fullName,
+        status,
         isActive,
+        passwordResetRequested: false,
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({
         target: memberCredentials.username,
         set: {
           passwordHash,
+          pendingPasswordHash: null,
           trackingCode,
           fullName,
+          status,
           isActive,
+          passwordResetRequested: false,
           updatedAt: new Date(),
         },
       })
@@ -765,6 +779,90 @@ export async function getMemberCredentialByUsername(username: string) {
   });
 }
 
+export async function getMemberCredentialByTrackingCode(trackingCode: string) {
+  return withDbRetry('getMemberCredentialByTrackingCode', async () => {
+    const rows = await db
+      .select()
+      .from(memberCredentials)
+      .where(eq(memberCredentials.trackingCode, trackingCode))
+      .limit(1);
+    return rows[0] ?? null;
+  });
+}
+
+export async function createMemberSignupRequest(input: {
+  username: string;
+  passwordHash: string;
+  trackingCode: string;
+  fullName: string;
+}) {
+  const cleanUser = input.username.trim().toLowerCase();
+  return withDbRetry('createMemberSignupRequest', async () => {
+    const rows = await db
+      .insert(memberCredentials)
+      .values({
+        username: cleanUser,
+        passwordHash: input.passwordHash,
+        pendingPasswordHash: null,
+        trackingCode: input.trackingCode,
+        fullName: input.fullName,
+        status: 'pending',
+        isActive: false,
+        passwordResetRequested: false,
+        adminNote: null,
+        updatedAt: new Date(),
+      })
+      .returning({
+        username: memberCredentials.username,
+        trackingCode: memberCredentials.trackingCode,
+        fullName: memberCredentials.fullName,
+        status: memberCredentials.status,
+        createdAt: memberCredentials.createdAt,
+      });
+    return rows[0];
+  });
+}
+
+export async function requestMemberPasswordReset(
+  username: string,
+  newPasswordHash: string
+) {
+  const cleanUser = username.trim().toLowerCase();
+  return withDbRetry('requestMemberPasswordReset', async () => {
+    const rows = await db
+      .update(memberCredentials)
+      .set({
+        pendingPasswordHash: newPasswordHash,
+        passwordResetRequested: true,
+        updatedAt: new Date(),
+      })
+      .where(eq(memberCredentials.username, cleanUser))
+      .returning({
+        username: memberCredentials.username,
+        status: memberCredentials.status,
+        passwordResetRequested: memberCredentials.passwordResetRequested,
+      });
+    return rows[0] ?? null;
+  });
+}
+
+export async function updateMemberOwnPassword(username: string, passwordHash: string) {
+  const cleanUser = username.trim().toLowerCase();
+  return withDbRetry('updateMemberOwnPassword', async () => {
+    const rows = await db
+      .update(memberCredentials)
+      .set({
+        passwordHash,
+        pendingPasswordHash: null,
+        passwordResetRequested: false,
+        updatedAt: new Date(),
+      })
+      .where(eq(memberCredentials.username, cleanUser))
+      .returning({ username: memberCredentials.username });
+    return rows[0]?.username ?? null;
+  });
+}
+
 export async function listAllMemberCredentials() {
   return withDbRetry('listAllMemberCredentials', async () => {
     const rows = await db
@@ -776,9 +874,234 @@ export async function listAllMemberCredentials() {
       username: r.username,
       trackingCode: r.trackingCode,
       fullName: r.fullName,
+      status: (r.status as MemberAccountStatus) || (r.isActive ? 'active' : 'pending'),
       isActive: r.isActive,
+      passwordResetRequested: r.passwordResetRequested,
       createdAtMs: r.createdAt.getTime(),
     }));
+  });
+}
+
+export async function listMemberAccountSummaries(): Promise<MemberAccountSummary[]> {
+  return withDbRetry('listMemberAccountSummaries', async () => {
+    const rows = await db
+      .select({
+        username: memberCredentials.username,
+        trackingCode: memberCredentials.trackingCode,
+        fullName: memberCredentials.fullName,
+        status: memberCredentials.status,
+        isActive: memberCredentials.isActive,
+        passwordResetRequested: memberCredentials.passwordResetRequested,
+        adminNote: memberCredentials.adminNote,
+        createdAt: memberCredentials.createdAt,
+        updatedAt: memberCredentials.updatedAt,
+        troop: registrations.troop,
+        stage: registrations.stage,
+        phone: registrations.phone,
+        email: registrations.email,
+        registrationStatus: registrations.status,
+      })
+      .from(memberCredentials)
+      .innerJoin(registrations, eq(memberCredentials.trackingCode, registrations.trackingCode))
+      .orderBy(desc(memberCredentials.updatedAt), desc(memberCredentials.createdAt))
+      .limit(300);
+
+    return rows.map((r) => ({
+      username: r.username,
+      trackingCode: r.trackingCode,
+      fullName: r.fullName,
+      troop: r.troop,
+      stage: r.stage as ScoutStage,
+      phone: r.phone,
+      email: r.email,
+      registrationStatus: r.registrationStatus as ApplicationStatus,
+      status: (['pending', 'active', 'rejected'].includes(r.status)
+        ? r.status
+        : r.isActive
+        ? 'active'
+        : 'pending') as MemberAccountStatus,
+      isActive: r.isActive,
+      passwordResetRequested: r.passwordResetRequested,
+      adminNote: r.adminNote ?? undefined,
+      createdAtMs: r.createdAt.getTime(),
+      updatedAtMs: r.updatedAt.getTime(),
+    }));
+  });
+}
+
+export type MemberAccountAdminAction =
+  | 'approve'
+  | 'reject'
+  | 'suspend'
+  | 'approve_reset'
+  | 'reject_reset';
+
+export async function applyMemberAccountAction(
+  username: string,
+  action: MemberAccountAdminAction,
+  adminNote?: string
+): Promise<MemberAccountSummary | null> {
+  const cleanUser = username.trim().toLowerCase();
+  const cleanNote = typeof adminNote === 'string' ? adminNote.trim().slice(0, 300) : undefined;
+  return withDbRetry('applyMemberAccountAction', async () => {
+    const existingRows = await db
+      .select()
+      .from(memberCredentials)
+      .where(eq(memberCredentials.username, cleanUser))
+      .limit(1);
+    const existing = existingRows[0];
+    if (!existing) return null;
+
+    const patch: Partial<typeof memberCredentials.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (cleanNote !== undefined) {
+      patch.adminNote = cleanNote;
+    }
+
+    if (action === 'approve') {
+      patch.status = 'active';
+      patch.isActive = true;
+      if (existing.passwordResetRequested && existing.pendingPasswordHash) {
+        patch.passwordHash = existing.pendingPasswordHash;
+        patch.pendingPasswordHash = null;
+        patch.passwordResetRequested = false;
+      }
+    } else if (action === 'reject') {
+      patch.status = 'rejected';
+      patch.isActive = false;
+      patch.pendingPasswordHash = null;
+      patch.passwordResetRequested = false;
+    } else if (action === 'suspend') {
+      patch.status = 'pending';
+      patch.isActive = false;
+    } else if (action === 'approve_reset') {
+      if (existing.pendingPasswordHash) {
+        patch.passwordHash = existing.pendingPasswordHash;
+      }
+      patch.pendingPasswordHash = null;
+      patch.passwordResetRequested = false;
+      patch.status = 'active';
+      patch.isActive = true;
+    } else if (action === 'reject_reset') {
+      patch.pendingPasswordHash = null;
+      patch.passwordResetRequested = false;
+    }
+
+    await db
+      .update(memberCredentials)
+      .set(patch)
+      .where(eq(memberCredentials.username, cleanUser));
+
+    const summaries = await listMemberAccountSummaries();
+    return summaries.find((s) => s.username === cleanUser) ?? null;
+  });
+}
+
+export async function updateMemberOwnProfile(
+  trackingCode: string,
+  payload: MemberProfileUpdatePayload
+): Promise<RegistrationRecord | null> {
+  const safePhoto =
+    payload.photoDataUrl === undefined
+      ? undefined
+      : payload.photoDataUrl &&
+        payload.photoDataUrl.length <= MAX_PHOTO_DATA_URL_LENGTH &&
+        /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(payload.photoDataUrl)
+      ? payload.photoDataUrl
+      : null;
+
+  return withDbRetry('updateMemberOwnProfile', async () => {
+    const updateSet: Partial<typeof registrations.$inferInsert> = {
+      phone: payload.phone.trim().slice(0, 28),
+      whatsapp: payload.whatsapp ? payload.whatsapp.trim().slice(0, 28) : null,
+      email: payload.email.trim().toLowerCase().slice(0, 120),
+      city: payload.city.trim().slice(0, 80),
+      address: payload.address ? payload.address.trim().slice(0, 200) : null,
+      educationLevel: payload.educationLevel.trim().slice(0, 80),
+      schoolName: payload.schoolName ? payload.schoolName.trim().slice(0, 120) : null,
+      guardianName: payload.guardianName ? payload.guardianName.trim().slice(0, 120) : null,
+      guardianPhone: payload.guardianPhone ? payload.guardianPhone.trim().slice(0, 28) : null,
+      talent: payload.talent ? payload.talent.trim().slice(0, 120) : null,
+      updatedAt: new Date(),
+    };
+    if (safePhoto !== undefined) {
+      updateSet.photoDataUrl = safePhoto;
+      updateSet.hasPhoto = Boolean(safePhoto);
+    }
+
+    const updated = await db
+      .update(registrations)
+      .set(updateSet)
+      .where(eq(registrations.trackingCode, trackingCode))
+      .returning();
+
+    const row = updated[0];
+    if (!row) return null;
+    return {
+      trackingCode: row.trackingCode,
+      fullName: row.fullName,
+      birthDate: row.birthDate,
+      troop: row.troop,
+      stage: row.stage as ScoutStage,
+      phone: row.phone,
+      whatsapp: row.whatsapp ?? undefined,
+      email: row.email,
+      city: row.city,
+      address: row.address ?? undefined,
+      educationLevel: row.educationLevel,
+      schoolName: row.schoolName ?? undefined,
+      guardianName: row.guardianName ?? undefined,
+      guardianPhone: row.guardianPhone ?? undefined,
+      talent: row.talent ?? undefined,
+      previousOrganization: row.previousOrganization ?? undefined,
+      nationalId: row.nationalId ?? undefined,
+      hasPhoto: row.hasPhoto,
+      photoDataUrl: row.photoDataUrl ?? undefined,
+      status: row.status as ApplicationStatus,
+      adminNote: row.adminNote ?? undefined,
+      createdAtMs: row.createdAt.getTime(),
+      updatedAtMs: row.updatedAt.getTime(),
+    };
+  });
+}
+
+export async function getRegistrationByTrackingCodeFull(
+  trackingCode: string
+): Promise<RegistrationRecord | null> {
+  return withDbRetry('getRegistrationByTrackingCodeFull', async () => {
+    const rows = await db
+      .select()
+      .from(registrations)
+      .where(eq(registrations.trackingCode, trackingCode))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      trackingCode: row.trackingCode,
+      fullName: row.fullName,
+      birthDate: row.birthDate,
+      troop: row.troop,
+      stage: row.stage as ScoutStage,
+      phone: row.phone,
+      whatsapp: row.whatsapp ?? undefined,
+      email: row.email,
+      city: row.city,
+      address: row.address ?? undefined,
+      educationLevel: row.educationLevel,
+      schoolName: row.schoolName ?? undefined,
+      guardianName: row.guardianName ?? undefined,
+      guardianPhone: row.guardianPhone ?? undefined,
+      talent: row.talent ?? undefined,
+      previousOrganization: row.previousOrganization ?? undefined,
+      nationalId: row.nationalId ?? undefined,
+      hasPhoto: row.hasPhoto,
+      photoDataUrl: row.photoDataUrl ?? undefined,
+      status: row.status as ApplicationStatus,
+      adminNote: row.adminNote ?? undefined,
+      createdAtMs: row.createdAt.getTime(),
+      updatedAtMs: row.updatedAt.getTime(),
+    };
   });
 }
 
@@ -790,6 +1113,107 @@ export async function deleteMemberCredential(username: string) {
       .where(eq(memberCredentials.username, cleanUser))
       .returning({ username: memberCredentials.username });
     return rows[0]?.username ?? null;
+  });
+}
+
+function mapMemberContentRow(row: typeof memberContent.$inferSelect): MemberContentRecord {
+  return {
+    id: row.id,
+    kind: (['notice', 'decision', 'anthem'].includes(row.kind)
+      ? row.kind
+      : 'notice') as MemberContentKind,
+    refNumber: row.refNumber,
+    title: row.title,
+    body: row.body,
+    dateLabel: row.dateLabel,
+    categoryLabel: row.categoryLabel,
+    audioUrl: row.audioUrl ?? undefined,
+    isPublished: row.isPublished,
+    createdAtMs: row.createdAt.getTime(),
+    updatedAtMs: row.updatedAt.getTime(),
+  };
+}
+
+export async function listMemberContent(options?: {
+  kind?: MemberContentKind;
+  publishedOnly?: boolean;
+  limitCount?: number;
+}): Promise<MemberContentRecord[]> {
+  const limitCount = options?.limitCount ?? 120;
+  return withDbRetry('listMemberContent', async () => {
+    const rows = await db
+      .select()
+      .from(memberContent)
+      .orderBy(desc(memberContent.createdAt), desc(memberContent.id))
+      .limit(limitCount);
+    return rows
+      .filter((r) => (!options?.kind || r.kind === options.kind) && (!options?.publishedOnly || r.isPublished))
+      .map(mapMemberContentRow);
+  });
+}
+
+export interface MemberContentInput {
+  kind: MemberContentKind;
+  refNumber?: string;
+  title: string;
+  body: string;
+  dateLabel?: string;
+  categoryLabel?: string;
+  audioUrl?: string | null;
+  isPublished?: boolean;
+}
+
+export async function insertMemberContent(input: MemberContentInput): Promise<MemberContentRecord> {
+  return withDbRetry('insertMemberContent', async () => {
+    const rows = await db
+      .insert(memberContent)
+      .values({
+        kind: input.kind,
+        refNumber: (input.refNumber ?? '').trim().slice(0, 60),
+        title: input.title.trim().slice(0, 180),
+        body: input.body.trim().slice(0, 8000),
+        dateLabel: (input.dateLabel ?? '').trim().slice(0, 40) || new Date().toISOString().slice(0, 10),
+        categoryLabel: (input.categoryLabel ?? '').trim().slice(0, 80),
+        audioUrl: input.audioUrl ? input.audioUrl.trim().slice(0, 400) : null,
+        isPublished: input.isPublished !== false,
+        updatedAt: new Date(),
+      })
+      .returning();
+    return mapMemberContentRow(rows[0]);
+  });
+}
+
+export async function updateMemberContentById(
+  id: number,
+  input: MemberContentInput
+): Promise<MemberContentRecord | null> {
+  return withDbRetry('updateMemberContentById', async () => {
+    const rows = await db
+      .update(memberContent)
+      .set({
+        kind: input.kind,
+        refNumber: (input.refNumber ?? '').trim().slice(0, 60),
+        title: input.title.trim().slice(0, 180),
+        body: input.body.trim().slice(0, 8000),
+        dateLabel: (input.dateLabel ?? '').trim().slice(0, 40) || new Date().toISOString().slice(0, 10),
+        categoryLabel: (input.categoryLabel ?? '').trim().slice(0, 80),
+        audioUrl: input.audioUrl ? input.audioUrl.trim().slice(0, 400) : null,
+        isPublished: input.isPublished !== false,
+        updatedAt: new Date(),
+      })
+      .where(eq(memberContent.id, id))
+      .returning();
+    return rows[0] ? mapMemberContentRow(rows[0]) : null;
+  });
+}
+
+export async function deleteMemberContentById(id: number): Promise<number | null> {
+  return withDbRetry('deleteMemberContentById', async () => {
+    const rows = await db
+      .delete(memberContent)
+      .where(eq(memberContent.id, id))
+      .returning({ id: memberContent.id });
+    return rows[0]?.id ?? null;
   });
 }
 

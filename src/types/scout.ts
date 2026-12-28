@@ -160,6 +160,63 @@ export interface OpinionsSummary {
   totalCount: number;
 }
 
+export type MemberAccountStatus = 'pending' | 'active' | 'rejected';
+
+export interface MemberAccountSummary {
+  username: string;
+  trackingCode: string;
+  fullName: string;
+  troop: string;
+  stage: ScoutStage;
+  phone: string;
+  email: string;
+  registrationStatus: ApplicationStatus;
+  status: MemberAccountStatus;
+  isActive: boolean;
+  passwordResetRequested: boolean;
+  adminNote?: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type MemberContentKind = 'notice' | 'decision' | 'anthem';
+
+export interface MemberContentRecord {
+  id: number;
+  kind: MemberContentKind;
+  refNumber: string;
+  title: string;
+  body: string;
+  dateLabel: string;
+  categoryLabel: string;
+  audioUrl?: string;
+  isPublished: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface MemberProfileUpdatePayload {
+  phone: string;
+  whatsapp?: string;
+  email: string;
+  city: string;
+  address?: string;
+  educationLevel: string;
+  schoolName?: string;
+  guardianName?: string;
+  guardianPhone?: string;
+  talent?: string;
+  photoDataUrl?: string;
+}
+
+export interface MemberPortalFeed {
+  news: PortalNewsRecord[];
+  activities: PortalActivityRecord[];
+  notices: MemberContentRecord[];
+  decisions: MemberContentRecord[];
+  anthems: MemberContentRecord[];
+}
+
 export const ADMIN_EMAIL = 'elhossineldrissi50@gmail.com';
 
 export const DEFAULT_STATS: DelegationStats = {

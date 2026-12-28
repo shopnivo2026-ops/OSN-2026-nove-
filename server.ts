@@ -5,9 +5,13 @@ import { fileURLToPath } from 'url';
 import zlib from 'zlib';
 import { getDbErrorCode, pingDatabase } from './src/db/index.ts';
 import {
+  applyMemberAccountAction,
   batchUpdateRegistrationsByCodes,
   claimInitialAdminCredential,
+  createMemberSignupRequest,
   deleteAdminCredentialIfNotLast,
+  deleteMemberContentById,
+  deleteMemberCredential,
   deleteOpinionById,
   deletePortalActivityById,
   deletePortalNewsById,
@@ -15,10 +19,14 @@ import {
   findTrackingStatusByCode,
   getAdminCollection,
   getAdminCredentialByUsername,
+  getMemberCredentialByTrackingCode,
+  getMemberCredentialByUsername,
   getPublicSettings,
   getPublicSiteImages,
   getPublicStats,
+  getRegistrationByTrackingCodeFull,
   hasAnyAdminCredential,
+  insertMemberContent,
   insertPortalActivity,
   insertPortalNews,
   insertPublicOpinion,
@@ -27,10 +35,16 @@ import {
   listAdminCredentials,
   listAllAdminCollections,
   listAllRegistrations,
+  listMemberAccountSummaries,
+  listMemberContent,
   listPortalActivities,
   listPortalNews,
   listPublicOpinions,
+  requestMemberPasswordReset,
   resetAdminDataPreservingSettingsAndMedia,
+  updateMemberContentById,
+  updateMemberOwnPassword,
+  updateMemberOwnProfile,
   updatePortalActivityById,
   updatePortalNewsById,
   updateRegistrationStatusByCode,
@@ -38,12 +52,15 @@ import {
   upsertAdminCredential,
   upsertDelegationSettings,
   upsertDelegationStats,
+  upsertMemberCredential,
   upsertSiteImage,
   upsertUserAccount,
+  type MemberAccountAdminAction,
 } from './src/db/queries.ts';
 import {
   clearFailedLogins,
   createAdminSessionToken,
+  createMemberSessionToken,
   hashPassword,
   isLoginRateLimited,
   normalizeAdminUsername,
@@ -52,13 +69,14 @@ import {
   stripInvisibleMarks,
   verifyPassword,
 } from './src/lib/adminAuth.ts';
-import { requireAdmin, type AuthRequest } from './src/middleware/auth.ts';
+import { requireAdmin, requireMember, type AuthRequest } from './src/middleware/auth.ts';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_SITE_IMAGES,
   DEFAULT_STATS,
   type ActivityCategory,
   type ApplicationStatus,
+  type MemberContentKind,
   type RegistrationPayload,
 } from './src/types/scout.ts';
 import { validateInitialPasswordSetup } from './src/utils/adminSetup.ts';
@@ -123,8 +141,8 @@ app.use(['/assets', '/src/assets'], (req, res, next) => {
   next();
 });
 
-// Ensure admin responses are never cached by browsers, proxies, or service workers
-app.use('/api/admin', (_req, res, next) => {
+// Ensure admin and member private responses are never cached by browsers, proxies, or service workers
+app.use(['/api/admin', '/api/member'], (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.setHeader('Pragma', 'no-cache');
   next();
@@ -1058,6 +1076,543 @@ app.delete('/api/admin/news/:id', requireAdmin, async (req: AuthRequest, res) =>
   }
 });
 
+// ================= Member Portal Auth, Profile & Content Routes =================
+function phoneMatchesRegistration(rawPhone: string, regPhone: string, regWhatsapp?: string): boolean {
+  const digits = (s: string) => s.replace(/\D/g, '');
+  const input = digits(rawPhone);
+  if (input.length < 8) return false;
+  const tail = input.slice(-8);
+  const candidates = [digits(regPhone), digits(regWhatsapp || '')].filter((d) => d.length >= 8);
+  return candidates.some((c) => c.slice(-8) === tail);
+}
+
+function getClientIpKey(req: express.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  const forwardedStr = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  return String(forwardedStr || req.socket.remoteAddress || 'unknown')
+    .split(',')[0]
+    .trim();
+}
+
+const MEMBER_CONTENT_KINDS = new Set<MemberContentKind>(['notice', 'decision', 'anthem']);
+const ALLOWED_MEMBER_ACTIONS = new Set<MemberAccountAdminAction>([
+  'approve',
+  'reject',
+  'suspend',
+  'approve_reset',
+  'reject_reset',
+]);
+
+app.post('/api/member/register-request', async (req, res) => {
+  const ipKey = `member-reg:${getClientIpKey(req)}`;
+  if (isLoginRateLimited(ipKey)) {
+    res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    return;
+  }
+
+  const trackingCode = normalizeTrackingCode(String(req.body?.trackingCode ?? ''));
+  const phone = String(req.body?.phone ?? '').trim();
+  const validation = validateInitialPasswordSetup({
+    username: req.body?.username,
+    password: req.body?.password,
+    confirmPassword: req.body?.confirmPassword,
+  });
+
+  if (!isValidTrackingCode(trackingCode)) {
+    res.status(400).json({ error: 'Invalid tracking code format.', code: 'INVALID_TRACKING_CODE' });
+    return;
+  }
+  if (!phone || phone.replace(/\D/g, '').length < 8) {
+    res.status(400).json({ error: 'Phone number is required.', code: 'INVALID_PHONE' });
+    return;
+  }
+  if (!validation.ok) {
+    res.status(400).json({ error: 'Invalid account credentials.', code: validation.errorCode });
+    return;
+  }
+
+  try {
+    const reg = await getRegistrationByTrackingCodeFull(trackingCode);
+    if (!reg || !phoneMatchesRegistration(phone, reg.phone, reg.whatsapp)) {
+      recordFailedLogin(ipKey);
+      res.status(404).json({
+        error: 'Tracking code or phone number does not match any registered dossier.',
+        code: 'DOSSIER_NOT_FOUND',
+      });
+      return;
+    }
+
+    const existingByCode = await getMemberCredentialByTrackingCode(trackingCode);
+    if (existingByCode) {
+      res.status(409).json({
+        error: 'An account request already exists for this tracking code.',
+        code: 'DOSSIER_HAS_ACCOUNT',
+      });
+      return;
+    }
+
+    const existingByUser = await getMemberCredentialByUsername(validation.username);
+    if (existingByUser) {
+      res.status(409).json({
+        error: 'Username is already taken.',
+        code: 'USERNAME_TAKEN',
+      });
+      return;
+    }
+
+    const created = await createMemberSignupRequest({
+      username: validation.username,
+      passwordHash: hashPassword(validation.password),
+      trackingCode: reg.trackingCode,
+      fullName: reg.fullName,
+    });
+    clearFailedLogins(ipKey);
+    res.status(201).json({
+      ok: true,
+      request: {
+        username: created.username,
+        trackingCode: created.trackingCode,
+        status: created.status,
+      },
+    });
+  } catch (error) {
+    console.error('Member signup request failed:', error);
+    res.status(500).json({ error: 'Unable to submit account request.' });
+  }
+});
+
+app.post('/api/member/password-reset-request', async (req, res) => {
+  const ipKey = `member-reset:${getClientIpKey(req)}`;
+  if (isLoginRateLimited(ipKey)) {
+    res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    return;
+  }
+
+  const trackingCode = normalizeTrackingCode(String(req.body?.trackingCode ?? ''));
+  const phone = String(req.body?.phone ?? '').trim();
+  const validation = validateInitialPasswordSetup({
+    username: req.body?.username,
+    password: req.body?.newPassword ?? req.body?.password,
+    confirmPassword: req.body?.confirmPassword,
+  });
+
+  if (!isValidTrackingCode(trackingCode) || !validation.ok) {
+    res.status(400).json({ error: 'Invalid password reset details.' });
+    return;
+  }
+
+  try {
+    const reg = await getRegistrationByTrackingCodeFull(trackingCode);
+    const account = await getMemberCredentialByUsername(validation.username);
+    if (
+      !reg ||
+      !account ||
+      account.trackingCode !== trackingCode ||
+      !phoneMatchesRegistration(phone, reg.phone, reg.whatsapp)
+    ) {
+      recordFailedLogin(ipKey);
+      res.status(404).json({
+        error: 'Details do not match an existing member account.',
+        code: 'ACCOUNT_NOT_FOUND',
+      });
+      return;
+    }
+
+    await requestMemberPasswordReset(validation.username, hashPassword(validation.password));
+    clearFailedLogins(ipKey);
+    res.json({ ok: true, username: validation.username });
+  } catch (error) {
+    console.error('Member password reset request failed:', error);
+    res.status(500).json({ error: 'Unable to submit password reset request.' });
+  }
+});
+
+app.post('/api/member/login', async (req, res) => {
+  const ipKey = `member-login:${getClientIpKey(req)}`;
+  if (isLoginRateLimited(ipKey)) {
+    res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
+    return;
+  }
+
+  const username = normalizeAdminUsername(req.body?.username);
+  const password = stripInvisibleMarks(String(req.body?.password ?? ''));
+  if (!username || !password || username.length > 60 || password.length > 128) {
+    res.status(400).json({ error: 'Username and password are required.' });
+    return;
+  }
+
+  try {
+    const account = await getMemberCredentialByUsername(username);
+    if (!account || !verifyPassword(password, account.passwordHash)) {
+      recordFailedLogin(ipKey);
+      res.status(401).json({ error: 'Invalid username or password.' });
+      return;
+    }
+
+    if (account.status === 'rejected') {
+      res.status(403).json({
+        error: 'Your account request was declined by the administration.',
+        code: 'ACCOUNT_REJECTED',
+        adminNote: account.adminNote ?? undefined,
+      });
+      return;
+    }
+
+    if (!account.isActive || account.status !== 'active') {
+      res.status(403).json({
+        error: 'Your account is pending approval by the administration.',
+        code: 'ACCOUNT_PENDING',
+      });
+      return;
+    }
+
+    clearFailedLogins(ipKey);
+    const token = createMemberSessionToken(account.username, account.trackingCode);
+
+    const [profile, news, activities, allContent] = await Promise.all([
+      getRegistrationByTrackingCodeFull(account.trackingCode).catch(() => null),
+      listPortalNews({ publishedOnly: true, limitCount: 40 }).catch(() => []),
+      listPortalActivities(40).catch(() => []),
+      listMemberContent({ publishedOnly: true, limitCount: 150 }).catch(() => []),
+    ]);
+
+    res.json({
+      token,
+      member: {
+        username: account.username,
+        trackingCode: account.trackingCode,
+        fullName: account.fullName,
+      },
+      profile,
+      feed: {
+        news,
+        activities,
+        notices: allContent.filter((c) => c.kind === 'notice'),
+        decisions: allContent.filter((c) => c.kind === 'decision'),
+        anthems: allContent.filter((c) => c.kind === 'anthem'),
+      },
+    });
+  } catch (error) {
+    console.error('Member login failed:', error);
+    res.status(500).json({ error: 'Unable to sign in right now.' });
+  }
+});
+
+app.post('/api/member/logout', (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    revokeAdminSessionToken(authHeader.slice('Bearer '.length).trim());
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/member/profile', requireMember, async (req: AuthRequest, res) => {
+  try {
+    const session = req.memberSession!;
+    const profile = await getRegistrationByTrackingCodeFull(session.trackingCode);
+    if (!profile) {
+      res.status(404).json({ error: 'Member profile not found.' });
+      return;
+    }
+    res.json({ username: session.sub, profile });
+  } catch (error) {
+    console.error('Fetch member profile failed:', error);
+    res.status(500).json({ error: 'Unable to load profile.' });
+  }
+});
+
+app.patch('/api/member/profile', requireMember, async (req: AuthRequest, res) => {
+  const session = req.memberSession!;
+  const phone = String(req.body?.phone ?? '').trim();
+  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const city = String(req.body?.city ?? '').trim();
+  const educationLevel = String(req.body?.educationLevel ?? '').trim();
+
+  if (phone.replace(/\D/g, '').length < 8) {
+    res.status(400).json({ error: 'Valid phone number is required.' });
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'Valid email address is required.' });
+    return;
+  }
+  if (city.length < 2 || educationLevel.length < 2) {
+    res.status(400).json({ error: 'City and education level are required.' });
+    return;
+  }
+
+  try {
+    const updated = await updateMemberOwnProfile(session.trackingCode, {
+      phone,
+      whatsapp: typeof req.body?.whatsapp === 'string' ? req.body.whatsapp : undefined,
+      email,
+      city,
+      address: typeof req.body?.address === 'string' ? req.body.address : undefined,
+      educationLevel,
+      schoolName: typeof req.body?.schoolName === 'string' ? req.body.schoolName : undefined,
+      guardianName: typeof req.body?.guardianName === 'string' ? req.body.guardianName : undefined,
+      guardianPhone: typeof req.body?.guardianPhone === 'string' ? req.body.guardianPhone : undefined,
+      talent: typeof req.body?.talent === 'string' ? req.body.talent : undefined,
+      photoDataUrl:
+        typeof req.body?.photoDataUrl === 'string' || req.body?.photoDataUrl === null
+          ? String(req.body.photoDataUrl ?? '')
+          : undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Member profile not found.' });
+      return;
+    }
+    res.json({ profile: updated });
+  } catch (error) {
+    console.error('Update member profile failed:', error);
+    res.status(500).json({ error: 'Unable to update profile.' });
+  }
+});
+
+app.post('/api/member/change-password', requireMember, async (req: AuthRequest, res) => {
+  const session = req.memberSession!;
+  const currentPassword = stripInvisibleMarks(String(req.body?.currentPassword ?? ''));
+  const newPassword = stripInvisibleMarks(String(req.body?.newPassword ?? ''));
+  if (!currentPassword || newPassword.length < 6 || newPassword.length > 128) {
+    res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    return;
+  }
+  try {
+    const account = await getMemberCredentialByUsername(session.sub);
+    if (!account || !verifyPassword(currentPassword, account.passwordHash)) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    await updateMemberOwnPassword(session.sub, hashPassword(newPassword));
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Member change password failed:', error);
+    res.status(500).json({ error: 'Unable to update password.' });
+  }
+});
+
+app.get('/api/member/feed', requireMember, async (_req: AuthRequest, res) => {
+  try {
+    const [news, activities, allContent] = await Promise.all([
+      listPortalNews({ publishedOnly: true, limitCount: 40 }),
+      listPortalActivities(40),
+      listMemberContent({ publishedOnly: true, limitCount: 150 }),
+    ]);
+    res.json({
+      news,
+      activities,
+      notices: allContent.filter((c) => c.kind === 'notice'),
+      decisions: allContent.filter((c) => c.kind === 'decision'),
+      anthems: allContent.filter((c) => c.kind === 'anthem'),
+    });
+  } catch (error) {
+    console.error('Member feed load failed:', error);
+    res.status(500).json({ error: 'Unable to load member portal content.' });
+  }
+});
+
+// ================= Admin Member Accounts Management =================
+app.get('/api/admin/member-accounts', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const accounts = await listMemberAccountSummaries();
+    res.json({ accounts });
+  } catch (error) {
+    console.error('Admin list member accounts failed:', error);
+    res.status(500).json({ error: 'Unable to load member accounts.' });
+  }
+});
+
+app.post('/api/admin/member-accounts', requireAdmin, async (req: AuthRequest, res) => {
+  const trackingCode = normalizeTrackingCode(String(req.body?.trackingCode ?? ''));
+  const validation = validateInitialPasswordSetup({
+    username: req.body?.username,
+    password: req.body?.password,
+    confirmPassword: req.body?.confirmPassword,
+  });
+  if (!isValidTrackingCode(trackingCode) || !validation.ok) {
+    res.status(400).json({ error: 'Invalid member account details.' });
+    return;
+  }
+  try {
+    const reg = await getRegistrationByTrackingCodeFull(trackingCode);
+    if (!reg) {
+      res.status(404).json({ error: 'Registered member not found.' });
+      return;
+    }
+    const existingByUser = await getMemberCredentialByUsername(validation.username);
+    if (existingByUser && existingByUser.trackingCode !== trackingCode) {
+      res.status(409).json({ error: 'Username is already assigned to another member.' });
+      return;
+    }
+    await upsertMemberCredential(
+      validation.username,
+      hashPassword(validation.password),
+      reg.trackingCode,
+      reg.fullName,
+      true,
+      'active'
+    );
+    const summaries = await listMemberAccountSummaries();
+    const account = summaries.find((s) => s.username === validation.username) ?? null;
+    res.status(201).json({ account });
+  } catch (error) {
+    console.error('Admin create member account failed:', error);
+    res.status(500).json({ error: 'Unable to create member account.' });
+  }
+});
+
+app.patch('/api/admin/member-accounts/:username', requireAdmin, async (req: AuthRequest, res) => {
+  const username = normalizeAdminUsername(String(req.params.username || ''));
+  const action = String(req.body?.action ?? '') as MemberAccountAdminAction;
+  const adminNote = typeof req.body?.adminNote === 'string' ? req.body.adminNote : undefined;
+
+  if (!username || !ALLOWED_MEMBER_ACTIONS.has(action)) {
+    res.status(400).json({ error: 'Invalid member account action.' });
+    return;
+  }
+  try {
+    const updated = await applyMemberAccountAction(username, action, adminNote);
+    if (!updated) {
+      res.status(404).json({ error: 'Member account not found.' });
+      return;
+    }
+    res.json({ account: updated });
+  } catch (error) {
+    console.error('Admin update member account failed:', error);
+    res.status(500).json({ error: 'Unable to update member account.' });
+  }
+});
+
+app.delete('/api/admin/member-accounts/:username', requireAdmin, async (req: AuthRequest, res) => {
+  const username = normalizeAdminUsername(String(req.params.username || ''));
+  if (!username) {
+    res.status(400).json({ error: 'Invalid username.' });
+    return;
+  }
+  try {
+    const deleted = await deleteMemberCredential(username);
+    if (!deleted) {
+      res.status(404).json({ error: 'Member account not found.' });
+      return;
+    }
+    res.json({ ok: true, deletedUsername: deleted });
+  } catch (error) {
+    console.error('Admin delete member account failed:', error);
+    res.status(500).json({ error: 'Unable to delete member account.' });
+  }
+});
+
+// ================= Admin Member Portal Content (Notices, Decisions, Anthems) =================
+app.get('/api/admin/member-content', requireAdmin, async (req: AuthRequest, res) => {
+  const rawKind = String(req.query.kind ?? '').trim() as MemberContentKind;
+  const kind = MEMBER_CONTENT_KINDS.has(rawKind) ? rawKind : undefined;
+  try {
+    const items = await listMemberContent({ kind, publishedOnly: false, limitCount: 200 });
+    res.json({ items });
+  } catch (error) {
+    console.error('Admin list member content failed:', error);
+    res.status(500).json({ error: 'Unable to load member portal content.' });
+  }
+});
+
+app.post('/api/admin/member-content', requireAdmin, async (req: AuthRequest, res) => {
+  const kind = String(req.body?.kind ?? 'notice') as MemberContentKind;
+  const title = String(req.body?.title ?? '').trim();
+  const body = String(req.body?.body ?? '').trim();
+  const audioUrl = req.body?.audioUrl ? String(req.body.audioUrl).trim() : '';
+
+  if (!MEMBER_CONTENT_KINDS.has(kind)) {
+    res.status(400).json({ error: 'Invalid content kind.' });
+    return;
+  }
+  if (title.length < 2 || body.length < 3) {
+    res.status(400).json({ error: 'Title and content are required.' });
+    return;
+  }
+  if (audioUrl && !isSafeSocialUrl(audioUrl)) {
+    res.status(400).json({ error: 'Invalid audio URL scheme. Use https:// or http://.' });
+    return;
+  }
+
+  try {
+    const record = await insertMemberContent({
+      kind,
+      refNumber: String(req.body?.refNumber ?? ''),
+      title,
+      body,
+      dateLabel: String(req.body?.dateLabel ?? ''),
+      categoryLabel: String(req.body?.categoryLabel ?? ''),
+      audioUrl: audioUrl || null,
+      isPublished: req.body?.isPublished !== false,
+    });
+    res.status(201).json({ record });
+  } catch (error) {
+    console.error('Admin create member content failed:', error);
+    res.status(500).json({ error: 'Unable to create content item.' });
+  }
+});
+
+app.put('/api/admin/member-content/:id', requireAdmin, async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  const kind = String(req.body?.kind ?? 'notice') as MemberContentKind;
+  const title = String(req.body?.title ?? '').trim();
+  const body = String(req.body?.body ?? '').trim();
+  const audioUrl = req.body?.audioUrl ? String(req.body.audioUrl).trim() : '';
+
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid content ID.' });
+    return;
+  }
+  if (!MEMBER_CONTENT_KINDS.has(kind) || title.length < 2 || body.length < 3) {
+    res.status(400).json({ error: 'Invalid content details.' });
+    return;
+  }
+  if (audioUrl && !isSafeSocialUrl(audioUrl)) {
+    res.status(400).json({ error: 'Invalid audio URL scheme. Use https:// or http://.' });
+    return;
+  }
+
+  try {
+    const record = await updateMemberContentById(id, {
+      kind,
+      refNumber: String(req.body?.refNumber ?? ''),
+      title,
+      body,
+      dateLabel: String(req.body?.dateLabel ?? ''),
+      categoryLabel: String(req.body?.categoryLabel ?? ''),
+      audioUrl: audioUrl || null,
+      isPublished: req.body?.isPublished !== false,
+    });
+    if (!record) {
+      res.status(404).json({ error: 'Content item not found.' });
+      return;
+    }
+    res.json({ record });
+  } catch (error) {
+    console.error('Admin update member content failed:', error);
+    res.status(500).json({ error: 'Unable to update content item.' });
+  }
+});
+
+app.delete('/api/admin/member-content/:id', requireAdmin, async (req: AuthRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'Invalid content ID.' });
+    return;
+  }
+  try {
+    const deletedId = await deleteMemberContentById(id);
+    if (!deletedId) {
+      res.status(404).json({ error: 'Content item not found.' });
+      return;
+    }
+    res.json({ ok: true, deletedId });
+  } catch (error) {
+    console.error('Admin delete member content failed:', error);
+    res.status(500).json({ error: 'Unable to delete content item.' });
+  }
+});
+
 app.post('/api/admin/seed', requireAdmin, async (req: AuthRequest, res) => {
   try {
     if (req.user) {
@@ -1104,6 +1659,9 @@ if (!isProduction) {
       setHeaders: (res, filePath) => {
         if (filePath.endsWith('.html')) {
           res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        } else if (filePath.endsWith('.webmanifest')) {
+          res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
         }
       },
     })

@@ -8,14 +8,17 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="الكشاف إدارة" />
+    <meta name="apple-mobile-web-app-title" content="الكشاف الوطني" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" href="/favicon.ico" />
     <title>منظمة الكشاف الوطني — مندوبية جمعة سحيم</title>
     <meta name="description" content="بوابة التسجيل والانخراط وتتبع الطلبات وأنشطة ومخيمات منظمة الكشاف الوطني بمندوبية جمعة سحيم" />
     <meta property="og:title" content="منظمة الكشاف الوطني — مندوبية جمعة سحيم" />
     <meta property="og:description" content="بوابة التسجيل والانخراط وتتبع الطلبات وأنشطة ومخيمات منظمة الكشاف الوطني بمندوبية جمعة سحيم" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" as="image" href="/emblem-osn-transparent.png" type="image/png" fetchpriority="high" />
     <link rel="preload" as="image" href="/assets/aistudio/emblem_osn_opt.webp" type="image/webp" fetchpriority="high" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -88,6 +91,20 @@
     </style>
   </head>
   <body class="bg-[#F3F6FA] text-[#073B70] antialiased">
+    <script>
+      (function () {
+        try {
+          var q = new URLSearchParams(window.location.search);
+          var isAdminMode = q.get('app') === 'admin' || q.get('view') === 'admin';
+          var link = document.querySelector('link[rel="manifest"]');
+          if (isAdminMode && link) {
+            link.setAttribute('href', '/admin-manifest.webmanifest');
+            var appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+            if (appleTitle) appleTitle.setAttribute('content', 'الكشاف إدارة');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <div id="root">
       <div class="scout-boot-shell">
         <div class="scout-boot-card">

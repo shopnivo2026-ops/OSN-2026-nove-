@@ -3,6 +3,7 @@ import {
   CloseIcon,
   DatabaseIcon,
   DownloadIcon,
+  PencilIcon,
   PrinterIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -23,10 +24,14 @@ import {
   adminLogoutSession,
   batchManageRegistrations,
   deleteRegistrationRecord,
+  fetchAdminMemberAccounts,
   fetchAllRegistrations,
   getAdminSessionUser,
+  getMemberSessionInfo,
   isUnauthorizedError,
+  memberLogoutSession,
   onAdminSessionExpired,
+  onMemberSessionExpired,
   resetAdminDataOnly,
   saveDelegationStats,
   seedDelegationDefaults,
@@ -101,6 +106,15 @@ const AdminRosterTable = lazy(() =>
 const ReceiptCard = lazy(() =>
   import('./ReceiptCard').then((m) => ({ default: m.ReceiptCard }))
 );
+const MemberPortal = lazy(() =>
+  import('./MemberPortal').then((m) => ({ default: m.MemberPortal }))
+);
+const AdminMemberAccountsTab = lazy(() =>
+  import('./AdminMemberAccountsTab').then((m) => ({ default: m.AdminMemberAccountsTab }))
+);
+const AdminMemberContentTab = lazy(() =>
+  import('./AdminMemberContentTab').then((m) => ({ default: m.AdminMemberContentTab }))
+);
 
 function AdminTabFallback({ lang }: { lang: Language }) {
   return (
@@ -148,6 +162,12 @@ export function AdminDashboard({
   const t = getTranslations(lang);
   const [user, setUser] = useState<User | null>(null);
   const [dbAdminUser, setDbAdminUser] = useState<string | null>(() => getAdminSessionUser());
+  const [memberUser, setMemberUser] = useState<{
+    username: string;
+    trackingCode: string;
+    fullName: string;
+  } | null>(() => getMemberSessionInfo());
+  const [memberPendingCount, setMemberPendingCount] = useState(0);
   const [authReady, setAuthReady] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTabId>('registrations');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -182,6 +202,7 @@ export function AdminDashboard({
 
   const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
   const [notesByCode, setNotesByCode] = useState<Record<string, string>>({});
+  const [replyModalReg, setReplyModalReg] = useState<RegistrationRecord | null>(null);
   const [autoSyncCounters, setAutoSyncCounters] = useState(true);
   const [previewReceipt, setPreviewReceipt] = useState<RegistrationRecord | null>(null);
   const [confirmDeleteMember, setConfirmDeleteMember] = useState<RegistrationRecord | null>(null);
@@ -225,6 +246,17 @@ export function AdminDashboard({
     return onAdminSessionExpired(handleSessionExpired);
   }, [handleSessionExpired]);
 
+  useEffect(() => {
+    return onMemberSessionExpired(() => {
+      setMemberUser(null);
+      setSessionExpiredNotice(
+        isAr
+          ? 'انتهت صلاحية جلسة المنخرط أو تم تحديث حالة الحساب. يرجى تسجيل الدخول مجدداً.'
+          : 'Votre session adhérent a expiré. Veuillez vous reconnecter.'
+      );
+    });
+  }, [isAr]);
+
   const isFirebaseAdmin = Boolean(
     user && user.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
@@ -234,8 +266,14 @@ export function AdminDashboard({
     if (!isAdminUser) return;
     setBusy(true);
     try {
-      const regs = await fetchAllRegistrations();
+      const [regs, accounts] = await Promise.all([
+        fetchAllRegistrations(),
+        fetchAdminMemberAccounts().catch(() => []),
+      ]);
       setRegistrations(regs);
+      setMemberPendingCount(
+        accounts.filter((a) => a.status === 'pending' || a.passwordResetRequested).length
+      );
     } catch (err) {
       if (isUnauthorizedError(err)) {
         handleSessionExpired();
@@ -262,6 +300,7 @@ export function AdminDashboard({
   const handleSignOut = async () => {
     await adminLogoutSession();
     setDbAdminUser(null);
+    setMemberPendingCount(0);
     if (user) {
       await signOutUser().catch(() => {});
     }
@@ -530,11 +569,20 @@ export function AdminDashboard({
     }
   };
 
-  if (!authReady && !dbAdminUser) {
+  if (!dbAdminUser && !user && memberUser) {
     return (
-      <div className="py-20 text-center text-slate-500 font-medium">
-        {isAr ? 'جاري التحقق من الجلسة...' : 'Vérification de la session...'}
-      </div>
+      <Suspense fallback={<AdminTabFallback lang={lang} />}>
+        <MemberPortal
+          lang={lang}
+          memberInfo={memberUser}
+          initialNews={portalNews}
+          initialActivities={portalActivities}
+          onLoggedOut={async () => {
+            await memberLogoutSession();
+            setMemberUser(null);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -546,6 +594,10 @@ export function AdminDashboard({
         onLoginSuccess={(username) => {
           setSessionExpiredNotice(null);
           setDbAdminUser(username);
+        }}
+        onMemberLoginSuccess={(info) => {
+          setSessionExpiredNotice(null);
+          setMemberUser(info);
         }}
       />
     );
@@ -595,6 +647,7 @@ export function AdminDashboard({
         registrationsCount={analytics.total}
         pendingCount={analytics.pending}
         approvedCount={analytics.approved}
+        memberPendingCount={memberPendingCount}
         onSignOut={handleSignOut}
       />
 
@@ -843,180 +896,258 @@ export function AdminDashboard({
                   {isAr ? 'لا توجد طلبات مطابقة للبحث.' : 'Aucune demande correspondante.'}
                 </div>
               ) : (
-                filteredRegistrations.map((reg) => {
-                  const isSelected = selectedCodes.includes(reg.trackingCode);
-                  const customOrSavedReply = (
-                    notesByCode[reg.trackingCode] ??
-                    reg.adminNote ??
-                    ''
-                  ).trim();
-                  const waText =
-                    customOrSavedReply ||
-                    (isAr
-                      ? `السلام عليكم ${reg.fullName}، بخصوص طلب انخراطكم بمنظمة الكشاف الوطني — مندوبية جمعة سحيم (${reg.trackingCode})، حالة ملفكم هي: ${
-                          reg.status === 'approved'
-                            ? 'مقبول'
-                            : reg.status === 'rejected'
-                            ? 'مرفوض'
-                            : 'قيد المراجعة'
-                        }.`
-                      : `Bonjour ${reg.fullName}, concernant votre inscription OSN Jemaat Shaim (${reg.trackingCode}).`);
-                  return (
-                    <div
-                      key={reg.trackingCode}
-                      className={`bg-white border rounded-[var(--radius-lg)] p-5 flex flex-col gap-3 transition-colors ${
-                        isSelected ? 'border-[#F47721] bg-[#FFFDFB]' : 'border-[var(--scout-border)]'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <input
-                            type="checkbox"
-                            aria-label={`${isAr ? 'تحديد' : 'Sélectionner'} ${reg.fullName}`}
-                            checked={isSelected}
-                            onChange={() => toggleSelectCode(reg.trackingCode)}
-                            className="accent-[#F47721] w-4 h-4 mt-2 shrink-0 cursor-pointer"
-                          />
-                          <div className="w-14 h-16 rounded-lg bg-[#F3F6FA] border border-[var(--scout-border)] overflow-hidden flex items-center justify-center shrink-0">
-                            {reg.photoDataUrl ? (
-                              <img
-                                src={reg.photoDataUrl}
-                                alt={reg.fullName}
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full h-full object-cover object-top"
-                              />
-                            ) : (
-                              <UserIcon className="w-5 h-5 text-slate-400" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1 text-start">
-                            <p className="font-[var(--font-mono)] text-[12px] text-[#52657A] font-bold">
-                              <span dir="ltr" className="inline-block">
-                                {reg.trackingCode}
-                              </span>
-                            </p>
-                            <h3 className="font-[var(--font-display)] font-bold text-[17px] text-[#073B70] leading-snug">
-                              {reg.fullName}
-                            </h3>
-                            <div className="flex flex-wrap items-center gap-2 mt-1">
-                              <AdminStageBadge stage={reg.stage} lang={lang} showAge />
-                              <span className="text-[12.5px] font-semibold text-[#52657A]">
-                                {reg.troop} · {reg.city}
-                              </span>
-                            </div>
-                            <p className="text-[12px] text-[#64748B] mt-0.5 break-all">
-                              <span dir="ltr" className="inline-block">
-                                {reg.phone} · {reg.email}
-                              </span>
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`text-[12px] font-bold ${
-                              reg.status === 'approved'
-                                ? 'text-emerald-700'
-                                : reg.status === 'rejected'
-                                ? 'text-red-700'
-                                : 'text-[#C4550B]'
-                            }`}
-                          >
-                            {reg.status === 'approved'
-                              ? t.statusApproved
-                              : reg.status === 'rejected'
-                              ? t.statusRejected
-                              : t.statusPending}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setPreviewReceipt(reg)}
-                            title={isAr ? 'طباعة الوصل' : 'Imprimer reçu'}
-                            aria-label={isAr ? 'طباعة الوصل' : 'Imprimer reçu'}
-                            className="w-9 h-9 rounded-lg bg-[#F3F6FA] border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            <PrinterIcon className="w-4 h-4" />
-                          </button>
-                          <a
-                            href={buildWhatsAppUrl(reg.whatsapp || reg.phone, waText)}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="WhatsApp"
-                            aria-label="WhatsApp"
-                            className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 flex items-center justify-center transition-colors"
-                          >
-                            <WhatsAppIcon className="w-4 h-4" />
-                          </a>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            data-testid={`delete-member-${reg.trackingCode}`}
-                            onClick={() => setConfirmDeleteMember(reg)}
-                            title={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
-                            aria-label={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
-                            className="w-9 h-9 rounded-lg bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer"
-                          >
-                            <TrashIcon className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-[var(--scout-border-subtle)]">
-                        <select
-                          aria-label={isAr ? 'إدراج رسالة جاهزة' : 'Insérer un modèle'}
-                          value=""
-                          onChange={(e) => {
-                            const tpl = OSN_REPLY_TEMPLATES.find((item) => item.id === e.target.value);
-                            if (tpl) {
-                              const rendered = renderReplyTemplate(tpl, reg, lang);
-                              setNotesByCode((prev) => ({ ...prev, [reg.trackingCode]: rendered }));
-                            }
-                          }}
-                          className="scout-input w-auto min-w-[180px] text-[12.5px] font-bold text-[#073B70]"
-                        >
-                          <option value="">
-                            {isAr ? 'اختر رداً جاهزاً...' : 'Réponse prête...'}
-                          </option>
-                          {OSN_REPLY_TEMPLATES.map((tpl) => (
-                            <option key={tpl.id} value={tpl.id}>
-                              {isAr ? tpl.titleAr : tpl.titleFr}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="text"
-                          placeholder={t.adminNoteLabel}
-                          value={notesByCode[reg.trackingCode] ?? reg.adminNote ?? ''}
-                          onChange={(e) =>
-                            setNotesByCode((prev) => ({ ...prev, [reg.trackingCode]: e.target.value }))
-                          }
-                          className="scout-input flex-1 min-w-[200px]"
-                        />
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleUpdateStatus(reg, 'approved')}
-                            className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[40px] px-4 text-[13px]"
-                          >
-                            <CheckCircleIcon className="w-4 h-4 shrink-0" />
-                            <span>{t.statusApproved}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => handleUpdateStatus(reg, 'rejected')}
-                            className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[40px] px-4 text-[13px]"
-                          >
-                            <XCircleIcon className="w-4 h-4 shrink-0" />
-                            <span>{t.statusRejected}</span>
-                          </button>
-                        </div>
-                      </div>
+                <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden">
+                  <div className="px-5 py-3 border-b border-[var(--scout-border-subtle)] bg-[#FAFBFD] flex items-center justify-between gap-3">
+                    <div>
+                      <h2 className="font-[var(--font-display)] font-extrabold text-[15.5px] text-[#073B70]">
+                        {isAr
+                          ? 'جدول طلبات الانخراط — مندوبية جمعة سحيم'
+                          : "Tableau des demandes d'adhésion — Jemaat Shaim"}
+                      </h2>
+                      <p className="text-[11.5px] text-[#52657A] tabular-nums">
+                        {isAr
+                          ? `العدد المعروض: ${filteredRegistrations.length}`
+                          : `${filteredRegistrations.length} demande(s)`}
+                      </p>
                     </div>
-                  );
-                })
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="no-print scout-btn scout-btn-outline min-h-[34px] px-3 text-[12px]"
+                    >
+                      <PrinterIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'طباعة الجدول' : 'Imprimer'}</span>
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-[12.5px]">
+                      <thead>
+                        <tr className="bg-[#073B70] text-white text-start">
+                          <th className="no-print px-2.5 py-3 text-center w-10 border-b border-[#062F5A]">
+                            <input
+                              type="checkbox"
+                              aria-label={isAr ? 'تحديد الكل' : 'Tout sélectionner'}
+                              checked={
+                                filteredRegistrations.length > 0 &&
+                                filteredRegistrations.every((r) => selectedCodes.includes(r.trackingCode))
+                              }
+                              onChange={() =>
+                                toggleSelectAll(filteredRegistrations.map((r) => r.trackingCode))
+                              }
+                              className="accent-[#F47721] w-4 h-4 cursor-pointer"
+                            />
+                          </th>
+                          <th className="px-3 py-3 font-extrabold text-center w-10 border-b border-[#062F5A]">
+                            #
+                          </th>
+                          <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                            {isAr ? 'رمز التتبع' : 'Code suivi'}
+                          </th>
+                          <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                            {isAr ? 'الاسم الكامل' : 'Nom complet'}
+                          </th>
+                          <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                            {isAr ? 'المرحلة والفوج' : 'Branche & groupe'}
+                          </th>
+                          <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                            {isAr ? 'المدينة والاتصال' : 'Ville & contact'}
+                          </th>
+                          <th className="px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                            {isAr ? 'الحالة' : 'Statut'}
+                          </th>
+                          <th className="px-3 py-3 font-extrabold border-b border-[#062F5A]">
+                            {isAr ? 'الملاحظة / الرد' : 'Note / réponse'}
+                          </th>
+                          <th className="no-print px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                            {isAr ? 'الإجراءات' : 'Actions'}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredRegistrations.map((reg, idx) => {
+                          const isSelected = selectedCodes.includes(reg.trackingCode);
+                          const customOrSavedReply = (
+                            notesByCode[reg.trackingCode] ??
+                            reg.adminNote ??
+                            ''
+                          ).trim();
+                          const waText =
+                            customOrSavedReply ||
+                            (isAr
+                              ? `السلام عليكم ${reg.fullName}، بخصوص طلب انخراطكم بمنظمة الكشاف الوطني — مندوبية جمعة سحيم (${reg.trackingCode})، حالة ملفكم هي: ${
+                                  reg.status === 'approved'
+                                    ? 'مقبول'
+                                    : reg.status === 'rejected'
+                                    ? 'مرفوض'
+                                    : 'قيد المراجعة'
+                                }.`
+                              : `Bonjour ${reg.fullName}, concernant votre inscription OSN Jemaat Shaim (${reg.trackingCode}).`);
+
+                          return (
+                            <tr
+                              key={reg.trackingCode}
+                              className={`border-b border-[#E2E8F0] transition-colors ${
+                                isSelected
+                                  ? 'bg-[#FFF5EC]'
+                                  : idx % 2 === 0
+                                  ? 'bg-white'
+                                  : 'bg-[#F8FAFC]'
+                              } hover:bg-[#EFF5FC]`}
+                            >
+                              <td className="no-print px-2.5 py-2.5 text-center border-e border-[#E2E8F0]">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`${isAr ? 'تحديد' : 'Sélectionner'} ${reg.fullName}`}
+                                  checked={isSelected}
+                                  onChange={() => toggleSelectCode(reg.trackingCode)}
+                                  className="accent-[#F47721] w-4 h-4 cursor-pointer"
+                                />
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-bold text-[#64748B] tabular-nums border-e border-[#E2E8F0]">
+                                {idx + 1}
+                              </td>
+                              <td className="px-3 py-2.5 font-[var(--font-mono)] font-bold text-[#073B70] whitespace-nowrap border-e border-[#E2E8F0]">
+                                <span dir="ltr">{reg.trackingCode}</span>
+                              </td>
+                              <td className="px-3 py-2.5 border-e border-[#E2E8F0]">
+                                <div className="flex items-center gap-2.5 min-w-[180px]">
+                                  <div className="w-8 h-9 rounded-md bg-[#F3F6FA] border border-[var(--scout-border)] overflow-hidden flex items-center justify-center shrink-0">
+                                    {reg.photoDataUrl ? (
+                                      <img
+                                        src={reg.photoDataUrl}
+                                        alt={reg.fullName}
+                                        loading="lazy"
+                                        decoding="async"
+                                        className="w-full h-full object-cover object-top"
+                                      />
+                                    ) : (
+                                      <UserIcon className="w-4 h-4 text-slate-400" />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="font-extrabold text-[#073B70] leading-snug">
+                                      {reg.fullName}
+                                    </p>
+                                    {reg.email && (
+                                      <p className="text-[11px] text-[#64748B] truncate" dir="ltr">
+                                        {reg.email}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 border-e border-[#E2E8F0] min-w-[155px]">
+                                <div className="flex flex-col items-start gap-1">
+                                  <AdminStageBadge stage={reg.stage} lang={lang} />
+                                  <span className="text-[11.5px] font-semibold text-[#52657A]">
+                                    {reg.troop}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 border-e border-[#E2E8F0] whitespace-nowrap">
+                                <p className="font-bold text-[#243B53]">{reg.city}</p>
+                                <p className="text-[11.5px] font-[var(--font-mono)] text-[#52657A]" dir="ltr">
+                                  {reg.phone}
+                                </p>
+                              </td>
+                              <td className="px-3 py-2.5 text-center border-e border-[#E2E8F0] whitespace-nowrap">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-extrabold ${
+                                    reg.status === 'approved'
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : reg.status === 'rejected'
+                                      ? 'bg-red-50 text-red-700 border-red-200'
+                                      : 'bg-amber-50 text-[#C4550B] border-amber-200'
+                                  }`}
+                                >
+                                  {reg.status === 'approved'
+                                    ? t.statusApproved
+                                    : reg.status === 'rejected'
+                                    ? t.statusRejected
+                                    : t.statusPending}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5 border-e border-[#E2E8F0] max-w-[230px]">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-[11.5px] text-[#334E68] line-clamp-2">
+                                    {customOrSavedReply || (
+                                      <span className="text-slate-400">
+                                        {isAr ? '— بدون ملاحظة —' : '— Sans note —'}
+                                      </span>
+                                    )}
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => setReplyModalReg(reg)}
+                                    title={isAr ? 'كتابة ملاحظة أو رد جاهز' : 'Modifier la note'}
+                                    className="no-print w-7 h-7 rounded-md border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center shrink-0 cursor-pointer"
+                                  >
+                                    <PencilIcon className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="no-print px-3 py-2.5">
+                                <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleUpdateStatus(reg, 'approved')}
+                                    title={t.statusApproved}
+                                    aria-label={`${t.statusApproved} ${reg.fullName}`}
+                                    className="w-8 h-8 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <CheckCircleIcon className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleUpdateStatus(reg, 'rejected')}
+                                    title={t.statusRejected}
+                                    aria-label={`${t.statusRejected} ${reg.fullName}`}
+                                    className="w-8 h-8 rounded-md bg-amber-600 hover:bg-amber-700 text-white flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <XCircleIcon className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewReceipt(reg)}
+                                    title={isAr ? 'طباعة الوصل' : 'Imprimer reçu'}
+                                    aria-label={isAr ? 'طباعة الوصل' : 'Imprimer reçu'}
+                                    className="w-8 h-8 rounded-md bg-[#F3F6FA] border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <PrinterIcon className="w-3.5 h-3.5" />
+                                  </button>
+                                  <a
+                                    href={buildWhatsAppUrl(reg.whatsapp || reg.phone, waText)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title="WhatsApp"
+                                    aria-label="WhatsApp"
+                                    className="w-8 h-8 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 flex items-center justify-center transition-colors"
+                                  >
+                                    <WhatsAppIcon className="w-3.5 h-3.5" />
+                                  </a>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    data-testid={`delete-member-${reg.trackingCode}`}
+                                    onClick={() => setConfirmDeleteMember(reg)}
+                                    title={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
+                                    aria-label={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
+                                    className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <TrashIcon className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -1158,6 +1289,18 @@ export function AdminDashboard({
             </div>
           )}
 
+          {/* 3a. Member Accounts & Password Requests Approval Tab */}
+          {activeTab === 'member-accounts' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminMemberAccountsTab
+                lang={lang}
+                registrations={registrations}
+                onPendingCountChange={setMemberPendingCount}
+                onNotify={notify}
+              />
+            </Suspense>
+          )}
+
           {/* 3b. Planned Activities, Trainings, Tech Sheets & Authority Notices Tab */}
           {activeTab === 'activities' && (
             <Suspense fallback={<AdminTabFallback lang={lang} />}>
@@ -1187,6 +1330,13 @@ export function AdminDashboard({
                 onNewsChanged={(next) => onPortalNewsUpdated(next.filter((n) => n.isPublished))}
                 onNotify={notify}
               />
+            </Suspense>
+          )}
+
+          {/* 3e. Member Portal Content (Notices, Decisions, Scout Anthems) */}
+          {activeTab === 'member-content' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminMemberContentTab lang={lang} onNotify={notify} />
             </Suspense>
           )}
 
@@ -1462,6 +1612,133 @@ export function AdminDashboard({
             </div>
           </div>
         </div>,
+          document.body
+        )}
+
+      {/* Admin Note & Quick Reply Modal */}
+      {replyModalReg &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[95] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isAr ? 'ملاحظة ورد الإدارة' : 'Note et réponse administrative'}
+          >
+            <div className="bg-white border border-[var(--scout-border)] rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--scout-border-subtle)] pb-3">
+                <div className="min-w-0">
+                  <h3 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70] truncate">
+                    {replyModalReg.fullName}
+                  </h3>
+                  <p className="text-[12px] font-mono text-[#52657A]" dir="ltr">
+                    {replyModalReg.trackingCode}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyModalReg(null)}
+                  className="w-8 h-8 rounded-md text-[#52657A] hover:bg-[#F3F6FA] flex items-center justify-center cursor-pointer"
+                >
+                  <CloseIcon className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="scout-label">
+                    {isAr ? 'إدراج نموذج رد جاهز' : 'Modèle de réponse rapide'}
+                  </label>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const tpl = OSN_REPLY_TEMPLATES.find((item) => item.id === e.target.value);
+                      if (tpl) {
+                        const rendered = renderReplyTemplate(tpl, replyModalReg, lang);
+                        setNotesByCode((prev) => ({
+                          ...prev,
+                          [replyModalReg.trackingCode]: rendered,
+                        }));
+                      }
+                    }}
+                    className="scout-input text-[12.5px] font-bold text-[#073B70]"
+                  >
+                    <option value="">
+                      {isAr ? 'اختر رداً جاهزاً لتعبئة الملاحظة...' : 'Choisir un modèle...'}
+                    </option>
+                    {OSN_REPLY_TEMPLATES.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {isAr ? tpl.titleAr : tpl.titleFr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="scout-label">{t.adminNoteLabel}</label>
+                  <textarea
+                    rows={3}
+                    value={notesByCode[replyModalReg.trackingCode] ?? replyModalReg.adminNote ?? ''}
+                    onChange={(e) =>
+                      setNotesByCode((prev) => ({
+                        ...prev,
+                        [replyModalReg.trackingCode]: e.target.value,
+                      }))
+                    }
+                    className="scout-input"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--scout-border-subtle)]">
+                <button
+                  type="button"
+                  onClick={() => setReplyModalReg(null)}
+                  className="scout-btn scout-btn-outline min-h-[38px] px-3 text-[12.5px]"
+                >
+                  {isAr ? 'إغلاق' : 'Fermer'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const target = replyModalReg;
+                    await handleUpdateStatus(target, target.status);
+                    setReplyModalReg(null);
+                  }}
+                  className="scout-btn scout-btn-navy min-h-[38px] px-4 text-[12.5px]"
+                >
+                  {isAr ? 'حفظ الملاحظة' : 'Enregistrer la note'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const target = replyModalReg;
+                    await handleUpdateStatus(target, 'approved');
+                    setReplyModalReg(null);
+                  }}
+                  className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[38px] px-4 text-[12.5px]"
+                >
+                  <CheckCircleIcon className="w-4 h-4 shrink-0" />
+                  <span>{isAr ? 'حفظ وقبول' : 'Approuver'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const target = replyModalReg;
+                    await handleUpdateStatus(target, 'rejected');
+                    setReplyModalReg(null);
+                  }}
+                  className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[38px] px-4 text-[12.5px]"
+                >
+                  <XCircleIcon className="w-4 h-4 shrink-0" />
+                  <span>{isAr ? 'حفظ ورفض' : 'Refuser'}</span>
+                </button>
+              </div>
+            </div>
+          </div>,
           document.body
         )}
 

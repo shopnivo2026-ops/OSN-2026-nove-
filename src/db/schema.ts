@@ -90,15 +90,26 @@ export const memberCredentials = pgTable(
   {
     username: text('username').primaryKey(),
     passwordHash: text('password_hash').notNull(),
+    pendingPasswordHash: text('pending_password_hash'),
     trackingCode: text('tracking_code')
       .notNull()
       .references(() => registrations.trackingCode, { onDelete: 'cascade' }),
     fullName: text('full_name').notNull(),
-    isActive: boolean('is_active').notNull().default(true),
+    status: text('status').notNull().default('pending'),
+    isActive: boolean('is_active').notNull().default(false),
+    passwordResetRequested: boolean('password_reset_requested').notNull().default(false),
+    adminNote: text('admin_note'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
-  (table) => [index('member_credentials_tracking_code_idx').on(table.trackingCode)]
+  (table) => [
+    index('member_credentials_tracking_code_idx').on(table.trackingCode),
+    index('member_credentials_status_idx').on(table.status),
+    check(
+      'member_credentials_status_check',
+      sql`${table.status} IN ('pending', 'active', 'rejected')`
+    ),
+  ]
 );
 
 export const delegationStats = pgTable(
@@ -229,6 +240,32 @@ export const adminCollections = pgTable(
     check(
       'admin_collections_key_check',
       sql`${table.collectionKey} IN ('planned_activities', 'tech_sheets', 'authority_notices', 'camps', 'attendance_sessions', 'financial_ledger', 'literary_report', 'board_members', 'partners')`
+    ),
+  ]
+);
+
+export const memberContent = pgTable(
+  'member_content',
+  {
+    id: serial('id').primaryKey(),
+    kind: text('kind').notNull().default('notice'),
+    refNumber: text('ref_number').notNull().default(''),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    dateLabel: text('date_label').notNull().default(''),
+    categoryLabel: text('category_label').notNull().default(''),
+    audioUrl: text('audio_url'),
+    isPublished: boolean('is_published').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    index('member_content_kind_idx').on(table.kind),
+    index('member_content_published_idx').on(table.isPublished),
+    index('member_content_created_at_idx').on(table.createdAt),
+    check(
+      'member_content_kind_check',
+      sql`${table.kind} IN ('notice', 'decision', 'anthem')`
     ),
   ]
 );

@@ -15,6 +15,9 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
+          'admin-manifest.webmanifest',
+          'favicon.ico',
+          'emblem-osn-transparent.png',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
@@ -22,16 +25,16 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'منظمة الكشاف الوطني — الإدارة',
-          short_name: 'الكشاف إدارة',
-          description: 'تطبيق إدارة منظمة الكشاف الوطني — مندوبية جمعة سحيم',
+          name: 'منظمة الكشاف الوطني — مندوبية جمعة سحيم',
+          short_name: 'الكشاف الوطني',
+          description: 'البوابة الإلكترونية الشاملة لمنظمة الكشاف الوطني — مندوبية جمعة سحيم',
           theme_color: '#073B70',
           background_color: '#F3F6FA',
           display: 'standalone',
           orientation: 'any',
           dir: 'rtl',
           lang: 'ar',
-          start_url: '/?view=admin',
+          start_url: '/',
           scope: '/',
           icons: [
             {

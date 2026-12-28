@@ -7,6 +7,11 @@ import {
   type DelegationSettings,
   type DelegationStats,
   type Language,
+  type MemberAccountSummary,
+  type MemberContentKind,
+  type MemberContentRecord,
+  type MemberPortalFeed,
+  type MemberProfileUpdatePayload,
   type OpinionsSummary,
   type PortalActivityRecord,
   type PortalNewsRecord,
@@ -22,10 +27,15 @@ import { normalizeTrackingCode } from '../utils/validation';
 
 const RECENT_CODES_KEY = 'osn_js_recent_codes';
 
-// Admin session token lives strictly in JS memory (never persisted to localStorage/sessionStorage)
+// Session tokens live strictly in JS memory (never persisted to localStorage/sessionStorage)
 let adminSessionToken: string | null = null;
 let adminSessionUser: string | null = null;
+let memberSessionToken: string | null = null;
+let memberSessionInfo: { username: string; trackingCode: string; fullName: string } | null = null;
+let memberInitialProfile: RegistrationRecord | null = null;
+let memberInitialFeed: MemberPortalFeed | null = null;
 const sessionExpiredListeners = new Set<() => void>();
+const memberSessionExpiredListeners = new Set<() => void>();
 
 export type ApiError = Error & {
   status?: number;
@@ -703,5 +713,319 @@ export async function seedDelegationDefaults(): Promise<void> {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw createApiError(err.error || 'Failed to seed defaults', res.status);
+  }
+}
+
+// ================= Member Session & Portal Client Helpers =================
+export function getMemberSessionInfo(): { username: string; trackingCode: string; fullName: string } | null {
+  return memberSessionToken ? memberSessionInfo : null;
+}
+
+export function getCachedMemberInitialState(): {
+  profile: RegistrationRecord | null;
+  feed: MemberPortalFeed | null;
+} {
+  return memberSessionToken
+    ? { profile: memberInitialProfile, feed: memberInitialFeed }
+    : { profile: null, feed: null };
+}
+
+export function onMemberSessionExpired(listener: () => void): () => void {
+  memberSessionExpiredListeners.add(listener);
+  return () => {
+    memberSessionExpiredListeners.delete(listener);
+  };
+}
+
+function clearExpiredMemberSession(): void {
+  memberSessionToken = null;
+  memberSessionInfo = null;
+  memberInitialProfile = null;
+  memberInitialFeed = null;
+  memberSessionExpiredListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Ignore listener errors
+    }
+  });
+}
+
+async function memberFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (memberSessionToken) {
+    headers.set('Authorization', `Bearer ${memberSessionToken}`);
+  }
+  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const res = await fetchWithTimeout(input, { ...init, headers, cache: 'no-store' });
+  if (res.status === 401 || res.status === 403) {
+    clearExpiredMemberSession();
+  }
+  return res;
+}
+
+export async function submitMemberSignupRequest(input: {
+  trackingCode: string;
+  phone: string;
+  username: string;
+  password: string;
+  confirmPassword: string;
+}): Promise<{ username: string; trackingCode: string; status: string }> {
+  const res = await fetchWithTimeout('/api/member/register-request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(
+      err.error || 'Unable to submit account request',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
+  }
+  const data = await res.json();
+  return data.request as { username: string; trackingCode: string; status: string };
+}
+
+export async function submitMemberPasswordResetRequest(input: {
+  trackingCode: string;
+  phone: string;
+  username: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<void> {
+  const res = await fetchWithTimeout('/api/member/password-reset-request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(
+      err.error || 'Unable to submit password reset request',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
+  }
+}
+
+export async function memberLoginWithCredentials(
+  username: string,
+  password: string
+): Promise<{ username: string; trackingCode: string; fullName: string }> {
+  const res = await fetchWithTimeout('/api/member/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: username.trim(), password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(
+      err.error || 'Invalid username or password',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
+  }
+  const data = await res.json();
+  memberSessionToken = String(data.token);
+  memberSessionInfo = {
+    username: String(data.member?.username ?? username.trim()),
+    trackingCode: String(data.member?.trackingCode ?? ''),
+    fullName: String(data.member?.fullName ?? ''),
+  };
+  memberInitialProfile = (data.profile as RegistrationRecord | null) ?? null;
+  memberInitialFeed = (data.feed as MemberPortalFeed | null) ?? null;
+  return memberSessionInfo;
+}
+
+export async function memberLogoutSession(): Promise<void> {
+  const token = memberSessionToken;
+  memberSessionToken = null;
+  memberSessionInfo = null;
+  memberInitialProfile = null;
+  memberInitialFeed = null;
+  if (token) {
+    await fetchWithTimeout('/api/member/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+  }
+}
+
+export async function fetchMemberProfile(): Promise<{ username: string; profile: RegistrationRecord }> {
+  const res = await memberFetch('/api/member/profile');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load profile', res.status);
+  }
+  const data = await res.json();
+  if (data.profile) {
+    memberInitialProfile = data.profile as RegistrationRecord;
+  }
+  return data;
+}
+
+export async function updateMemberProfile(
+  payload: MemberProfileUpdatePayload
+): Promise<RegistrationRecord> {
+  const res = await memberFetch('/api/member/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to update profile', res.status);
+  }
+  const data = await res.json();
+  if (data.profile) {
+    memberInitialProfile = data.profile as RegistrationRecord;
+  }
+  return data.profile as RegistrationRecord;
+}
+
+export async function memberChangePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<void> {
+  const res = await memberFetch('/api/member/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to change password', res.status);
+  }
+}
+
+export async function fetchMemberFeed(): Promise<MemberPortalFeed> {
+  const res = await memberFetch('/api/member/feed');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load portal feed', res.status);
+  }
+  return res.json();
+}
+
+// ================= Admin Member Accounts & Content Helpers =================
+export async function fetchAdminMemberAccounts(): Promise<MemberAccountSummary[]> {
+  const res = await adminFetch('/api/admin/member-accounts');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load member accounts', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.accounts) ? (data.accounts as MemberAccountSummary[]) : [];
+}
+
+export async function createAdminMemberAccount(input: {
+  trackingCode: string;
+  username: string;
+  password: string;
+  confirmPassword: string;
+}): Promise<MemberAccountSummary> {
+  const res = await adminFetch('/api/admin/member-accounts', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to create member account', res.status);
+  }
+  const data = await res.json();
+  return data.account as MemberAccountSummary;
+}
+
+export async function updateAdminMemberAccount(
+  username: string,
+  action: 'approve' | 'reject' | 'suspend' | 'approve_reset' | 'reject_reset',
+  adminNote?: string
+): Promise<MemberAccountSummary> {
+  const res = await adminFetch(`/api/admin/member-accounts/${encodeURIComponent(username)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ action, adminNote }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to update member account', res.status);
+  }
+  const data = await res.json();
+  return data.account as MemberAccountSummary;
+}
+
+export async function deleteAdminMemberAccount(username: string): Promise<void> {
+  const res = await adminFetch(`/api/admin/member-accounts/${encodeURIComponent(username)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to delete member account', res.status);
+  }
+}
+
+export interface MemberContentPayload {
+  kind: MemberContentKind;
+  refNumber?: string;
+  title: string;
+  body: string;
+  dateLabel?: string;
+  categoryLabel?: string;
+  audioUrl?: string;
+  isPublished?: boolean;
+}
+
+export async function fetchAdminMemberContent(
+  kind?: MemberContentKind
+): Promise<MemberContentRecord[]> {
+  const query = kind ? `?kind=${encodeURIComponent(kind)}` : '';
+  const res = await adminFetch(`/api/admin/member-content${query}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load member content', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.items) ? (data.items as MemberContentRecord[]) : [];
+}
+
+export async function createAdminMemberContent(
+  payload: MemberContentPayload
+): Promise<MemberContentRecord> {
+  const res = await adminFetch('/api/admin/member-content', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to create member content', res.status);
+  }
+  const data = await res.json();
+  return data.record as MemberContentRecord;
+}
+
+export async function updateAdminMemberContent(
+  id: number,
+  payload: MemberContentPayload
+): Promise<MemberContentRecord> {
+  const res = await adminFetch(`/api/admin/member-content/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to update member content', res.status);
+  }
+  const data = await res.json();
+  return data.record as MemberContentRecord;
+}
+
+export async function deleteAdminMemberContent(id: number): Promise<void> {
+  const res = await adminFetch(`/api/admin/member-content/${id}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to delete member content', res.status);
   }
 }

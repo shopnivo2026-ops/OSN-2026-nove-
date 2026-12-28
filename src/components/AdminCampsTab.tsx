@@ -623,118 +623,157 @@ export function AdminCampsTab({ lang, registrations }: AdminCampsTabProps) {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4">
-          {filteredItems.map((camp) => {
-            const count = camp.participantCodes.length;
-            const fillPct = Math.min(100, camp.capacity > 0 ? Math.round((count / camp.capacity) * 100) : 0);
-            const statusTextColor =
-              camp.status === 'active'
-                ? 'text-emerald-700'
-                : camp.status === 'completed'
-                ? 'text-[#52657A]'
-                : 'text-[#C4550B]';
+        <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[12.5px]">
+              <thead>
+                <tr className="bg-[#073B70] text-white text-start">
+                  <th className="px-3 py-3 font-extrabold text-center w-10 border-b border-[#062F5A]">
+                    #
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'العنوان والوصف' : 'Intitulé'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'النوع' : 'Type'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'المكان' : 'Lieu'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الفترة' : 'Période'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'المشاركون / السعة' : 'Participants'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الرسوم' : 'Frais'}
+                  </th>
+                  <th className="px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الحالة' : 'Statut'}
+                  </th>
+                  <th className="no-print px-3 py-3 font-extrabold text-center whitespace-nowrap border-b border-[#062F5A]">
+                    {isAr ? 'الإجراءات' : 'Actions'}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredItems.map((camp, idx) => {
+                  const count = camp.participantCodes.length;
+                  const fillPct = Math.min(
+                    100,
+                    camp.capacity > 0 ? Math.round((count / camp.capacity) * 100) : 0
+                  );
+                  const statusBadge =
+                    camp.status === 'active'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : camp.status === 'completed'
+                      ? 'bg-slate-100 text-slate-700 border-slate-200'
+                      : 'bg-amber-50 text-[#C4550B] border-amber-200';
 
-            return (
-              <div
-                key={camp.id}
-                className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-5 flex flex-col justify-between gap-4"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#52657A]">
-                      <span className="font-bold text-[#073B70]">{activityTypeLabel(camp.type, lang)}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className={`font-bold ${statusTextColor}`}>
-                        {activityStatusLabel(camp.status, lang)}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(camp)}
-                        aria-label={isAr ? 'تعديل البرنامج' : 'Modifier'}
-                        className="w-8 h-8 rounded-md text-[#52657A] hover:text-[#073B70] hover:bg-[#F3F6FA] flex items-center justify-center cursor-pointer"
-                      >
-                        <PencilIcon className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteItem(camp.id)}
-                        aria-label={isAr ? 'حذف البرنامج' : 'Supprimer'}
-                        className="w-8 h-8 rounded-md text-[#52657A] hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
-                      >
-                        <TrashIcon className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <h3 className="font-[var(--font-display)] font-extrabold text-[17px] text-[#073B70]">
-                    {isAr ? camp.titleAr : camp.titleFr}
-                  </h3>
-                  <p className="text-[13px] text-[#52657A] leading-relaxed">{camp.description}</p>
-
-                  <div className="pt-2 border-t border-[var(--scout-border-subtle)] space-y-1.5 text-[12.5px] text-[#243B53]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#52657A]">{isAr ? 'المكان:' : 'Lieu :'}</span>
-                      <span className="font-bold text-[#073B70]">{camp.location}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#52657A]">{isAr ? 'الفترة:' : 'Période :'}</span>
-                      <span className="font-bold tabular-nums" dir="ltr">
-                        {camp.startDate} → {camp.endDate}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#52657A]">{isAr ? 'واجب المشاركة:' : 'Frais :'}</span>
-                      <span className="font-bold text-[#C4550B] tabular-nums">
-                        {camp.feeMad === 0 ? (isAr ? 'مجاني' : 'Gratuit') : `${camp.feeMad} ${isAr ? 'د.م' : 'MAD'}`}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Capacity progress */}
-                  <div className="pt-1 space-y-1">
-                    <div className="flex items-center justify-between text-[12px] tabular-nums">
-                      <span className="text-[#52657A] font-semibold">
-                        {isAr ? 'المشاركون المسجلون' : 'Participants inscrits'}
-                      </span>
-                      <span className="font-bold text-[#073B70]">
-                        {count} / {camp.capacity} ({fillPct}%)
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-[#E5ECF4] overflow-hidden">
-                      <div
-                        className="h-full bg-[#073B70] rounded-full transition-all duration-300"
-                        style={{ width: `${fillPct}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-[var(--scout-border-subtle)] flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setParticipantSearch('');
-                      setParticipantsItem(camp);
-                    }}
-                    className="scout-btn scout-btn-outline min-h-[38px] px-3 text-[12px] flex-1"
-                  >
-                    <UsersIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'إدارة المشاركين' : 'Participants'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setParticipantPreviewItem(camp)}
-                    className="scout-btn scout-btn-navy min-h-[38px] px-3 text-[12px]"
-                  >
-                    <PrinterIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isAr ? 'لائحة المشاركين' : 'Liste'}</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+                  return (
+                    <tr
+                      key={camp.id}
+                      className={`border-b border-[#E2E8F0] transition-colors ${
+                        idx % 2 === 0 ? 'bg-white' : 'bg-[#F8FAFC]'
+                      } hover:bg-[#EFF5FC]`}
+                    >
+                      <td className="px-3 py-2.5 text-center font-bold text-[#64748B] tabular-nums border-e border-[#E2E8F0]">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-2.5 border-e border-[#E2E8F0] min-w-[210px]">
+                        <p className="font-extrabold text-[#073B70] leading-snug">
+                          {isAr ? camp.titleAr : camp.titleFr}
+                        </p>
+                        {camp.description && (
+                          <p className="text-[11px] text-[#52657A] line-clamp-1 mt-0.5">
+                            {camp.description}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 font-bold text-[#073B70] border-e border-[#E2E8F0] whitespace-nowrap">
+                        {activityTypeLabel(camp.type, lang)}
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-[#243B53] border-e border-[#E2E8F0] whitespace-nowrap">
+                        {camp.location}
+                      </td>
+                      <td className="px-3 py-2.5 font-[var(--font-mono)] text-[11.5px] font-bold text-[#073B70] border-e border-[#E2E8F0] whitespace-nowrap">
+                        <span dir="ltr">
+                          {camp.startDate} → {camp.endDate}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 border-e border-[#E2E8F0] min-w-[130px]">
+                        <div className="space-y-1 tabular-nums">
+                          <span className="text-[11.5px] font-extrabold text-[#073B70]">
+                            {count} / {camp.capacity} ({fillPct}%)
+                          </span>
+                          <div className="h-1.5 rounded-full bg-[#E5ECF4] overflow-hidden">
+                            <div
+                              className="h-full bg-[#073B70] rounded-full"
+                              style={{ width: `${fillPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-bold text-[#C4550B] tabular-nums border-e border-[#E2E8F0] whitespace-nowrap">
+                        {camp.feeMad === 0
+                          ? isAr
+                            ? 'مجاني'
+                            : 'Gratuit'
+                          : `${camp.feeMad} ${isAr ? 'د.م' : 'MAD'}`}
+                      </td>
+                      <td className="px-3 py-2.5 text-center border-e border-[#E2E8F0] whitespace-nowrap">
+                        <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusBadge}`}>
+                          {activityStatusLabel(camp.status, lang)}
+                        </span>
+                      </td>
+                      <td className="no-print px-3 py-2.5">
+                        <div className="flex items-center justify-center gap-1 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setParticipantSearch('');
+                              setParticipantsItem(camp);
+                            }}
+                            title={isAr ? 'إدارة المشاركين' : 'Participants'}
+                            className="scout-btn scout-btn-outline min-h-[32px] px-2.5 text-[11.5px]"
+                          >
+                            <UsersIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isAr ? 'المشاركون' : 'Membres'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setParticipantPreviewItem(camp)}
+                            title={isAr ? 'لائحة المشاركين' : 'Liste'}
+                            className="scout-btn scout-btn-navy min-h-[32px] px-2.5 text-[11.5px]"
+                          >
+                            <PrinterIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isAr ? 'اللائحة' : 'Liste'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(camp)}
+                            aria-label={isAr ? 'تعديل البرنامج' : 'Modifier'}
+                            className="w-8 h-8 rounded-md border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center cursor-pointer"
+                          >
+                            <PencilIcon className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(camp.id)}
+                            aria-label={isAr ? 'حذف البرنامج' : 'Supprimer'}
+                            className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                          >
+                            <TrashIcon className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

@@ -167,7 +167,7 @@
     color: var(--scout-text);
   }
 
-  html[data-desktop-scaled="true"] .scout-app-shell {
+  html[data-desktop-scaled="true"]:not([data-mobile-first="true"]) .scout-app-shell {
     width: 1280px;
     min-width: 1280px;
     zoom: var(--desktop-zoom, 1);
@@ -178,8 +178,23 @@
   .scout-admin-sidebar {
     position: sticky;
     top: var(--header-height);
+    height: calc(100dvh - var(--header-height));
+    max-height: calc(100dvh - var(--header-height));
+  }
+
+  html[data-desktop-scaled="true"]:not([data-mobile-first="true"]) .scout-admin-sidebar {
     height: calc((100dvh / var(--desktop-zoom, 1)) - var(--header-height));
     max-height: calc((100dvh / var(--desktop-zoom, 1)) - var(--header-height));
+  }
+
+  /* Smooth horizontal scrolling tabs without visible scrollbar */
+  .scout-tabs-scroll {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .scout-tabs-scroll::-webkit-scrollbar {
+    display: none;
   }
 
   /* Enhanced desktop admin workspace field clarity & structured contrast */
@@ -1301,6 +1316,66 @@
   }
 }
 
+/* Mobile-first WhatsApp-scale compact header & inputs scoped exclusively to Member Portal */
+@media (max-width: 767px) {
+  html[data-mobile-first="true"] .scout-header {
+    --header-height: 3.15rem;
+  }
+
+  html[data-mobile-first="true"] .scout-header .scout-container {
+    padding-inline: 0.65rem;
+  }
+
+  html[data-mobile-first="true"] .scout-header-inner {
+    gap: 0.5rem;
+  }
+
+  html[data-mobile-first="true"] .scout-header nav {
+    display: none;
+  }
+
+  html[data-mobile-first="true"] .scout-header img {
+    width: 1.95rem;
+    height: 1.95rem;
+  }
+
+  html[data-mobile-first="true"] .scout-brand-title {
+    font-size: 0.78rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  html[data-mobile-first="true"] .scout-brand-subtitle {
+    font-size: 0.64rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  html[data-mobile-first="true"] .scout-header .scout-btn,
+  html[data-mobile-first="true"] .scout-header .scout-header-inner > div:last-child button {
+    min-height: 1.9rem;
+    padding-inline: 0.55rem;
+    font-size: 0.7rem;
+    gap: 0.28rem;
+  }
+
+  html[data-mobile-first="true"] .scout-header button[data-sound-toggle="true"] {
+    width: 1.9rem;
+    height: 1.9rem;
+    padding-inline: 0;
+  }
+
+  html[data-mobile-first="true"] .scout-input {
+    min-height: 2.3rem;
+    font-size: 0.82rem;
+    padding-inline: 0.7rem;
+  }
+
+  html[data-mobile-first="true"] .scout-label {
+    font-size: 0.74rem;
+  }
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -1432,6 +1507,22 @@
   }
   to {
     transform: rotate(0deg);
+  }
+}
+
+/* Gentle floating elevation for the official Scout emblem */
+.scout-emblem-float {
+  animation: scoutEmblemFloat 4.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes scoutEmblemFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.028);
   }
 }
 

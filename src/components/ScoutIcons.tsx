@@ -1064,3 +1064,38 @@ export function SolidAwardIcon({ className = 'w-6 h-6', ...props }: IconProps) {
   );
 }
 
+/** Solid Scout Member Passport / ID Badge silhouette (Member Profile) */
+export function SolidScoutPassportIcon({ className = 'w-6 h-6', ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true" {...props}>
+      <path d="M4.5 3.5h15A2.5 2.5 0 0 1 22 6v12a2.5 2.5 0 0 1-2.5 2.5h-15A2.5 2.5 0 0 1 2 18V6a2.5 2.5 0 0 1 2.5-2.5Zm4.2 4.2a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4Zm0 5.6c-2 0-3.5 1.1-3.5 2.5v.9h7v-.9c0-1.4-1.5-2.5-3.5-2.5Zm5.5-4.3a.8.8 0 0 0 0 1.6h4.6a.8.8 0 0 0 0-1.6h-4.6Zm0 3.3a.8.8 0 0 0 0 1.6h4.6a.8.8 0 0 0 0-1.6h-4.6Zm0 3.3a.8.8 0 0 0 0 1.6h3.1a.8.8 0 0 0 0-1.6h-3.1Z" />
+    </svg>
+  );
+}
+
+/** Solid Official Dispatch / Bulletin Notice Board silhouette (Member Notices) */
+export function SolidScoutDispatchIcon({ className = 'w-6 h-6', ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true" {...props}>
+      <path d="M4 3.5h16a2 2 0 0 1 2 2v11.2a2 2 0 0 1-2 2H9.2l-3.9 2.9c-.6.5-1.5 0-1.5-.8v-2.1H4a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2Zm4 4.2a.8.8 0 0 0 0 1.6h8a.8.8 0 0 0 0-1.6H8Zm0 3.5a.8.8 0 0 0 0 1.6h5.5a.8.8 0 0 0 0-1.6H8Zm9.3-1.1a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4Z" />
+    </svg>
+  );
+}
+
+/** Solid Organization Decision Decree Scroll silhouette (Decisions) */
+export function SolidScoutDecreeIcon({ className = 'w-6 h-6', ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true" {...props}>
+      <path d="M7 2.5h8.2c.6 0 1.1.2 1.5.6l3.2 3.2c.4.4.6.9.6 1.5V19a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 19V5A2.5 2.5 0 0 1 7 2.5Zm7.6 1.9V7c0 .6.4 1 1 1h2.6l-3.6-3.6ZM8 10.6a.8.8 0 0 0 0 1.6h8a.8.8 0 0 0 0-1.6H8Zm0 3.3a.8.8 0 0 0 0 1.6h5a.8.8 0 0 0 0-1.6H8Zm8.4-.7a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2Zm-1.4 4.6-.4 2.3 1.4-.9 1.4.9-.4-2.3h-2Z" />
+    </svg>
+  );
+}
+
+/** Solid Scout Anthem Musical Notes & Star silhouette (Chants / Anthems) */
+export function SolidScoutAnthemIcon({ className = 'w-6 h-6', ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true" {...props}>
+      <path d="M19 3.2c.5 0 .9.4.9.9v11.1a3.2 3.2 0 1 1-1.8-2.9V7.5L10 9.4v7.8a3.2 3.2 0 1 1-1.8-2.9V6.2c0-.5.3-.9.8-1l9.5-2.1h.5ZM4.8 4.2l.6 1.3 1.4.1-1.1.9.4 1.4-1.3-.8-1.2.8.3-1.4-1-.9 1.4-.1.5-1.3Z" />
+    </svg>
+  );
+}

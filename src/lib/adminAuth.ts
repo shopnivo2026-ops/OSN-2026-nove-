@@ -18,6 +18,14 @@ export interface AdminSessionPayload {
   jti: string;
 }
 
+export interface MemberSessionPayload {
+  sub: string;
+  role: 'member';
+  trackingCode: string;
+  exp: number;
+  jti: string;
+}
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -77,6 +85,58 @@ export function verifyAdminSessionToken(token: string): AdminSessionPayload | nu
     if (
       typeof parsed?.sub !== 'string' ||
       parsed.role !== 'admin' ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp < Date.now()
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function createMemberSessionToken(username: string, trackingCode: string): string {
+  const payload: MemberSessionPayload = {
+    sub: username,
+    role: 'member',
+    trackingCode,
+    exp: Date.now() + SESSION_TTL_MS,
+    jti: crypto.randomBytes(12).toString('hex'),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${signature}`;
+}
+
+export function verifyMemberSessionToken(token: string): MemberSessionPayload | null {
+  if (!token || revokedTokens.has(token)) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  if (!encoded || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+
+  const a = Buffer.from(providedSig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as MemberSessionPayload;
+    if (
+      typeof parsed?.sub !== 'string' ||
+      parsed.role !== 'member' ||
+      typeof parsed?.trackingCode !== 'string' ||
+      !parsed.trackingCode ||
       typeof parsed.exp !== 'number' ||
       parsed.exp < Date.now()
     ) {
