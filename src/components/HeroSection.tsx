@@ -227,7 +227,7 @@ export function HeroSection({
             </svg>
             <div className="scout-logo-shine w-30 h-30 sm:w-34 sm:h-34 rounded-full bg-white p-1.5 shadow-[0_14px_34px_rgba(7,59,112,0.2)] border-[3px] border-[#F47721]/70 transition-transform duration-500 hover:scale-105">
               <img
-                src="/assets/aistudio/emblem_osn_opt.webp"
+                src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
                 alt={t.brandTitle}
                 width={136}
                 height={136}

@@ -29,7 +29,7 @@ test('ENROLLMENT_DOCUMENTS_CHECKLIST lists core dossier items', () => {
 });
 
 test('SCOUT_EMBLEM_SRC points to official Scout logo asset', () => {
-  assert.equal(SCOUT_EMBLEM_SRC, '/assets/aistudio/FB_IMG_1797361474976_bc69b174.jpg');
+  assert.equal(SCOUT_EMBLEM_SRC, '/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png');
 });
 
 test('buildDigitalCommitmentLines returns clean static blank commitment document in Arabic and French', () => {

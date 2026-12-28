@@ -26,7 +26,7 @@ export interface ScoutDocumentTemplate {
   signaturesFr: [string, string];
 }
 
-export const SCOUT_EMBLEM_SRC = '/assets/aistudio/FB_IMG_1797361474976_bc69b174.jpg';
+export const SCOUT_EMBLEM_SRC = '/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png';
 
 export const SCOUT_DOCUMENT_TEMPLATES: ScoutDocumentTemplate[] = [
   {

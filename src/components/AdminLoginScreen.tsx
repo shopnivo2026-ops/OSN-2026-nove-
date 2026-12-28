@@ -597,7 +597,7 @@ export function AdminLoginScreen({
             {/* Official Transparent Scout Emblem with gentle float & gleam */}
             <div className="scout-emblem-float scout-logo-shine relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-full flex items-center justify-center">
               <img
-                src="/emblem-osn-transparent.png"
+                src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
                 alt={t.brandTitle}
                 width={112}
                 height={112}

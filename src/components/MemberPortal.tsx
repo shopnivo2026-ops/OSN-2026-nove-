@@ -848,7 +848,7 @@ export function MemberPortal({
           {/* Official Organization Logo + Name (Start) */}
           <div className="flex items-center gap-2 min-w-0">
             <img
-              src="/assets/aistudio/emblem_osn_opt.webp"
+              src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
               alt={isAr ? 'منظمة الكشاف الوطني' : 'OSN'}
               width={42}
               height={42}
@@ -933,7 +933,7 @@ export function MemberPortal({
                   />
                 ) : (
                   <img
-                    src="/assets/aistudio/emblem_osn_opt.webp"
+                    src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
                     alt={isAr ? 'شعار منظمة الكشاف الوطني' : 'Logo OSN'}
                     className="w-11 h-11 sm:w-14 sm:h-14 rounded-full object-cover"
                   />
@@ -1180,7 +1180,7 @@ export function MemberPortal({
                         <img src={form.photoDataUrl} alt="" className="w-full h-full object-cover object-top" />
                       ) : (
                         <img
-                          src="/assets/aistudio/emblem_osn_opt.webp"
+                          src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
                           alt=""
                           className="w-8 h-8 rounded-full object-cover"
                         />
@@ -1524,15 +1524,15 @@ export function MemberPortal({
             </article>
           </div>
         ) : activeTab === 'anthems' ? (
-          /* ==================== ANTHEMS TAB (أناشيد MP3 with Player & Lyrics matching reference) ==================== */
+          /* ==================== ANTHEMS TAB (أناشيد MP3 - Clean Light Theme with Audio) ==================== */
           <div className="space-y-4">
-            <article className="bg-[#1E293B] text-white rounded-2xl shadow-xl overflow-hidden border border-[#334155]">
+            <article className="bg-white border border-[#DCE4EE] rounded-2xl shadow-xs overflow-hidden">
               {/* Header */}
-              <div className="bg-[#073B70] px-4 py-3 flex items-center justify-between border-b border-[#334155]">
+              <div className="bg-[#073B70] text-white px-4 py-3 flex items-center justify-between border-b-[2.5px] border-[#F47721]">
                 <div className="flex items-center gap-2">
                   <SolidScoutAnthemIcon className="w-5 h-5 text-[#F47721]" />
                   <h2 className="font-[var(--font-display)] font-black text-[16px] sm:text-[18px]">
-                    {isAr ? 'أناشيد MP3' : 'Chants MP3'}
+                    {isAr ? 'الأناشيد الكشفية (أناشيد MP3)' : 'Chants scouts MP3'}
                   </h2>
                 </div>
                 <span className="text-xs font-mono bg-[#F47721] text-white px-2.5 py-0.5 rounded-md font-bold">
@@ -1540,27 +1540,27 @@ export function MemberPortal({
                 </span>
               </div>
 
-              {/* Active Audio Player Box matching user screenshot */}
-              <div className="p-4 sm:p-6 bg-[#0F172A] border-b border-[#334155] space-y-4">
+              {/* Active Audio Player Box - Clean Light Theme */}
+              <div className="p-4 sm:p-5 bg-[#F8FAFC] border-b border-[#E2E8F0] space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="font-[var(--font-display)] font-extrabold text-[15px] sm:text-[17px] text-white truncate">
+                  <p className="font-[var(--font-display)] font-extrabold text-[15px] sm:text-[17px] text-[#073B70] truncate">
                     {activeAnthem.refNumber}. {activeAnthem.title}
                   </p>
-                  <div className="flex items-center gap-2 font-mono text-xs text-slate-300 tabular-nums shrink-0">
-                    <span>{isPlayingAnthem ? '0:14' : '0:00'}</span>
+                  <div className="flex items-center gap-1.5 font-mono text-xs text-[#52657A] tabular-nums shrink-0">
+                    <span>{Math.floor(anthemAudioTime / 60)}:{String(Math.floor(anthemAudioTime % 60)).padStart(2, '0')}</span>
                     <span>/</span>
                     <span>6:05</span>
                   </div>
                 </div>
 
                 {/* Progress Bar */}
-                <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                  <div className="bg-[#F47721] h-full w-[15%] transition-all duration-300" />
+                <div className="w-full bg-[#E2E8F0] h-2 rounded-full overflow-hidden">
+                  <div className="bg-[#F47721] h-full transition-all duration-300" style={{ width: `${Math.min(100, (anthemAudioTime / 365) * 100)}%` }} />
                 </div>
 
                 {/* Player Controls Bar */}
-                <div className="bg-[#073B70] rounded-xl px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-slate-300">
+                <div className="bg-white border border-[#DCE4EE] rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+                  <div className="flex items-center gap-2 text-[#073B70]">
                     <button
                       type="button"
                       onClick={() => {
@@ -1569,7 +1569,7 @@ export function MemberPortal({
                         setSelectedAnthemId(prev.id);
                         setIsPlayingAnthem(true);
                       }}
-                      className="w-9 h-9 rounded-lg hover:bg-white/10 flex items-center justify-center text-white cursor-pointer"
+                      className="w-9 h-9 rounded-lg hover:bg-[#F3F6FA] flex items-center justify-center text-[#073B70] cursor-pointer"
                       title={isAr ? 'النشيد السابق' : 'Précédent'}
                     >
                       <ArrowRightIcon className="w-4 h-4" />
@@ -1590,7 +1590,7 @@ export function MemberPortal({
                         setSelectedAnthemId(next.id);
                         setIsPlayingAnthem(true);
                       }}
-                      className="w-9 h-9 rounded-lg hover:bg-white/10 flex items-center justify-center text-white cursor-pointer"
+                      className="w-9 h-9 rounded-lg hover:bg-[#F3F6FA] flex items-center justify-center text-[#073B70] cursor-pointer"
                       title={isAr ? 'النشيد الموالي' : 'Suivant'}
                     >
                       <ArrowLeftIcon className="w-4 h-4" />
@@ -1598,25 +1598,25 @@ export function MemberPortal({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <Volume2Icon className="w-4 h-4 text-emerald-400" />
-                    <span className="text-[11px] font-semibold text-slate-300 hidden sm:inline">
+                    <Volume2Icon className="w-4 h-4 text-emerald-600" />
+                    <span className="text-[11.5px] font-bold text-[#52657A] hidden sm:inline">
                       {isAr ? 'جودة صوتية عالية' : 'Haute qualité'}
                     </span>
                   </div>
                 </div>
 
                 {/* Lyrics Section */}
-                <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 sm:p-5 max-h-[260px] overflow-y-auto space-y-2">
-                  <p className="text-[11px] font-bold text-[#F47721] uppercase tracking-wider">
+                <div className="bg-white border border-[#DCE4EE] rounded-xl p-4 sm:p-5 max-h-[260px] overflow-y-auto space-y-2 shadow-2xs">
+                  <p className="text-[11.5px] font-bold text-[#C4550B] uppercase tracking-wider">
                     {isAr ? 'كلمات النشيد الكشفي' : 'Paroles de l’hymne'}
                   </p>
-                  <p className="text-[14px] sm:text-[15px] leading-[2.1] text-slate-200 whitespace-pre-line font-[var(--font-display)]">
+                  <p className="text-[14px] sm:text-[14.5px] leading-[2.0] text-[#1E293B] whitespace-pre-line font-[var(--font-display)]">
                     {activeAnthem.body}
                   </p>
                 </div>
               </div>
 
-              {/* Hidden HTML5 Audio Element for real playback */}
+              {/* Hidden HTML5 Audio Element for real playback with fallback */}
               <audio
                 ref={(el) => {
                   if (!el) return;
@@ -1634,8 +1634,8 @@ export function MemberPortal({
                 }}
               />
 
-              {/* Playlist of Anthems matching user screenshot */}
-              <div className="divide-y divide-[#334155] bg-[#1E293B]">
+              {/* Playlist of Anthems */}
+              <div className="divide-y divide-[#E2E8F0] bg-white">
                 {mergedAnthems.map((anthem) => {
                   const isSelected = anthem.id === activeAnthem.id;
                   return (
@@ -1647,12 +1647,12 @@ export function MemberPortal({
                         setIsPlayingAnthem(true);
                       }}
                       className={`w-full px-4 py-3.5 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer ${
-                        isSelected ? 'bg-[#073B70]/70 text-white border-s-4 border-[#F47721]' : 'text-slate-200 hover:bg-slate-800/60'
+                        isSelected ? 'bg-[#EBF2FA] text-[#073B70] border-s-4 border-[#F47721]' : 'text-[#1E293B] hover:bg-[#F8FAFC]'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-mono font-bold shrink-0 ${
-                          isSelected ? 'bg-[#F47721] text-white' : 'bg-slate-800 text-slate-400'
+                          isSelected ? 'bg-[#F47721] text-white' : 'bg-[#E2E8F0] text-[#52657A]'
                         }`}>
                           {anthem.refNumber}
                         </span>
@@ -1660,7 +1660,7 @@ export function MemberPortal({
                           <p className="font-[var(--font-display)] font-bold text-[13.5px] sm:text-[14px] truncate">
                             {anthem.title}
                           </p>
-                          <p className="text-[11px] text-slate-400 truncate">
+                          <p className="text-[11px] text-[#52657A] truncate">
                             {anthem.categoryLabel}
                           </p>
                         </div>
@@ -1668,12 +1668,12 @@ export function MemberPortal({
 
                       <div className="flex items-center gap-2 shrink-0">
                         {isSelected && isPlayingAnthem ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800">
-                            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
                             <span>{isAr ? 'يشتغل الان' : 'Lecture'}</span>
                           </span>
                         ) : (
-                          <span className="text-slate-400 hover:text-white">
+                          <span className="text-[#52657A] hover:text-[#073B70]">
                             <Volume2Icon className="w-4 h-4" />
                           </span>
                         )}

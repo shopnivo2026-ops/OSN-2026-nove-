@@ -71,7 +71,7 @@ export function Header({ lang, activeView, adminAppOnly = false, onNavigate, onT
   const brandContent = (
     <>
       <img
-        src="/assets/aistudio/emblem_osn_opt.webp"
+        src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
         alt={t.brandTitle}
         width={36}
         height={36}

@@ -258,7 +258,7 @@ export function Footer({
               <div className="flex items-center gap-3 min-w-0 text-center sm:text-start">
                 <div className="w-11 h-11 rounded-full bg-white p-0.5 border border-white/80 flex items-center justify-center shrink-0 shadow-xs">
                   <img
-                    src="/assets/aistudio/emblem_osn_opt.webp"
+                    src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
                     alt={t.brandTitle}
                     width={44}
                     height={44}

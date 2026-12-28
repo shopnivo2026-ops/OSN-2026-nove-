@@ -398,7 +398,7 @@ export function AdminIntakeTools({
               <div className="scout-message-header px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-white">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <img
-                    src="/assets/aistudio/emblem_osn_opt.webp"
+                    src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
                     alt="OSN"
                     className="w-8 h-8 rounded-full bg-white p-0.5 object-contain shrink-0"
                   />

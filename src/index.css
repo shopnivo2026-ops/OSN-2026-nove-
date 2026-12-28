@@ -197,6 +197,14 @@
     display: none;
   }
 
+  /* Official OSN Emblem Repeating Background Pattern */
+  .scout-emblem-bg-pattern {
+    background-color: #F3F6FA;
+    background-image: url("/public/assets/aistudio/file_000000007dd082108911d4a4ce05def0_c5be0557.png");
+    background-repeat: repeat;
+    background-size: 320px auto;
+  }
+
   /* Enhanced desktop admin workspace field clarity & structured contrast */
   .scout-admin-workspace .scout-label {
     font-size: 0.83rem;
