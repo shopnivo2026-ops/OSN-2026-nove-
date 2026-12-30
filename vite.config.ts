@@ -58,13 +58,31 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/admin(?:\/|$)/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
           globIgnores: ['assets/aistudio/**'],
           runtimeCaching: [
             {
               urlPattern: /^\/api\//,
               handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: ({ url, request }) =>
+                request.mode === 'navigate' &&
+                (/^\/admin(?:\/|$)/.test(url.pathname) ||
+                  url.searchParams.get('app') === 'admin' ||
+                  url.searchParams.get('view') === 'admin'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'osn-admin-shell',
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
             },
             {
               urlPattern: /^\/assets\/aistudio\//,
@@ -97,7 +115,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
@@ -162,6 +180,8 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // Allow AI Studio preview proxy hosts (*.run.app) in dev & preview
+      allowedHosts: true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

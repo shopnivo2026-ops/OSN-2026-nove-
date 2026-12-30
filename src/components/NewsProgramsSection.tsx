@@ -1,4 +1,3 @@
-import type { MouseEvent as ReactMouseEvent } from 'react';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -62,26 +61,26 @@ export function NewsProgramsSection({
     <section
       id="news-programs-section"
       aria-labelledby="news-heading"
-      className="scout-section-canvas pt-6 pb-12"
+      className="scout-band-navy scout-section-anchor py-12"
     >
       <div className="scout-container relative z-10 max-w-6xl">
-        {/* Registration Callout Banner */}
+        {/* Registration Callout Frosted Banner */}
         <ScrollReveal variant="clip">
           <div
             data-testid="join-callout-banner"
-            className="mb-9 rounded-[var(--radius-lg)] bg-[#073B70] text-white p-6 flex flex-row items-center justify-between gap-5 shadow-[var(--shadow-sm)] border-b-[3px] border-[#F47721] scout-interactive-card scout-banner-sheen"
+            className="mb-10 scout-glass-card-dark p-6 flex flex-row items-center justify-between gap-5"
           >
-            <div className="relative z-10 flex items-center gap-4 text-start min-w-0">
-              <div className="w-12 h-12 rounded-full bg-white/12 border border-white/25 text-white/90 flex items-center justify-center shrink-0 transition-transform duration-300 hover:scale-105">
+            <div className="flex items-center gap-4 text-start min-w-0">
+              <div className="w-12 h-12 rounded-full bg-[#FEF2E8] border border-[#FCD9B8] text-[#F47721] flex items-center justify-center shrink-0">
                 <SolidUserPlusIcon className="w-6 h-6" />
               </div>
               <div className="min-w-0">
-                <h3 className="font-[var(--font-display)] font-extrabold text-[1.25rem] leading-tight">
+                <h3 className="font-[var(--font-display)] font-extrabold text-[1.25rem] text-[#073B70] leading-tight">
                   {lang === 'ar'
                     ? 'هل ترغب في الانضمام إلينا؟'
                     : 'Souhaitez-vous nous rejoindre ?'}
                 </h3>
-                <p className="text-[13px] text-white/85 mt-1">
+                <p className="text-[13.5px] text-[#475569] mt-1">
                   {lang === 'ar'
                     ? 'أكمل استمارة التسجيل الإلكترونية داخل القسم المخصص في خطوات بسيطة.'
                     : 'Complétez le formulaire d’inscription dans l’espace dédié en quelques étapes.'}
@@ -91,7 +90,7 @@ export function NewsProgramsSection({
             <button
               type="button"
               onClick={() => onNavigate('register')}
-              className="group relative z-10 scout-btn scout-btn-primary shrink-0 px-5 text-[13.5px] whitespace-nowrap"
+              className="group inline-flex items-center gap-2 rounded-full bg-[#F47721] hover:bg-[#E06512] text-white font-[var(--font-display)] font-extrabold px-6 py-3 text-[14px] whitespace-nowrap shrink-0 shadow-[0_8px_22px_rgba(244,119,33,0.38)] transition-all cursor-pointer"
             >
               <SolidUserPlusIcon className="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110" />
               <span>{lang === 'ar' ? 'سجّل الآن' : 'S’inscrire'}</span>
@@ -99,19 +98,24 @@ export function NewsProgramsSection({
           </div>
         </ScrollReveal>
 
-        {/* Section Heading — Latest News Only */}
+        {/* Centered Editorial Hairline Kicker & Bold Navy Heading */}
         <ScrollReveal variant="up" delayMs={60}>
-          <div className="text-center max-w-2xl mx-auto mb-7">
-            <div className="w-12 h-12 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[#334155] flex items-center justify-center mx-auto mb-2.5">
-              <SolidMegaphoneIcon className="w-5.5 h-5.5" />
+          <div className="text-center max-w-2xl mx-auto mb-9">
+            <div className="flex items-center justify-center gap-3.5 mb-2">
+              <span className="h-px w-12 bg-[#073B70]/25" aria-hidden="true" />
+              <span className="font-[var(--font-display)] text-[13px] font-bold text-[#C4550B] inline-flex items-center gap-1.5">
+                <SolidMegaphoneIcon className="w-3.5 h-3.5" />
+                {lang === 'ar' ? 'مستجدات مندوبية جمعة سحيم' : 'Actualités de la délégation'}
+              </span>
+              <span className="h-px w-12 bg-[#073B70]/25" aria-hidden="true" />
             </div>
-            <p className="font-[var(--font-display)] text-[0.8rem] font-bold text-[#64748B] mb-1">
-              {lang === 'ar' ? 'مستجدات مندوبية جمعة سحيم' : 'Actualités de la délégation'}
-            </p>
-            <h2 id="news-heading" className="scout-section-title">
+            <h2
+              id="news-heading"
+              className="font-[var(--font-display)] font-extrabold text-[2rem] text-[#073B70] leading-tight"
+            >
               {lang === 'ar' ? 'آخر الأخبار والإعلانات' : 'Dernières actualités et annonces'}
             </h2>
-            <p className="text-[0.88rem] text-[var(--scout-text-muted)] mt-1 leading-relaxed">
+            <p className="text-[14.5px] text-[#475569] mt-1.5 leading-relaxed">
               {lang === 'ar'
                 ? 'تابع آخر البلاغات والمستجدات الرسمية الخاصة بمندوبية جمعة سحيم لمنظمة الكشاف الوطني.'
                 : 'Suivez les dernières annonces et actualités officielles de la délégation Jemaat Shaim.'}
@@ -119,20 +123,13 @@ export function NewsProgramsSection({
           </div>
         </ScrollReveal>
 
-        {/* Dynamic Latest News Cards — Fixed 3-Column Desktop Grid */}
+        {/* Clean White News Cards Grid */}
         <div className="grid grid-cols-3 gap-4 items-stretch">
           {displayNews.map((news, idx) => (
             <ScrollReveal key={news.id} variant="up" delayMs={Math.min(idx * 90, 320)} className="flex">
-              <article
-                onMouseMove={(e: ReactMouseEvent<HTMLElement>) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-                  e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
-                }}
-                className="scout-card scout-spotlight scout-top-accent-hover overflow-hidden flex flex-col justify-between w-full"
-              >
+              <article className="scout-glass-card-dark overflow-hidden flex flex-col justify-between w-full">
                 {news.imageUrl && (
-                  <div className="aspect-[16/9] bg-[#073B70] overflow-hidden shrink-0">
+                  <div className="aspect-[16/9] bg-[#EDF3FA] overflow-hidden shrink-0">
                     <img
                       src={news.imageUrl}
                       alt={lang === 'ar' ? news.titleAr : news.titleFr}
@@ -144,36 +141,35 @@ export function NewsProgramsSection({
                   </div>
                 )}
 
-                <div className="relative z-10 p-5 flex flex-col justify-between gap-3 flex-1">
+                <div className="p-5 flex flex-col justify-between gap-4 flex-1">
                   <div>
-                    <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[var(--scout-text-muted)] mb-2 tabular-nums">
-                      <span className="font-[var(--font-display)] font-bold text-[#475569]">
+                    <div className="flex items-center gap-2 text-[12px] font-semibold text-[#475569] mb-2.5 tabular-nums">
+                      <span className="rounded-full bg-[#FEF2E8] border border-[#FCD9B8] px-2.5 py-0.5 font-[var(--font-display)] font-bold text-[#C4550B]">
                         {lang === 'ar' ? news.tagAr : news.tagFr}
                       </span>
-                      <span aria-hidden="true">|</span>
                       <span className="inline-flex items-center gap-1">
                         <SolidCalendarEventsIcon className="w-3.5 h-3.5 text-[#64748B]" />
                         {news.date}
                       </span>
                     </div>
 
-                    <h3 className="font-[var(--font-display)] font-extrabold text-[1rem] text-[#073B70] leading-snug mb-2">
+                    <h3 className="font-[var(--font-display)] font-extrabold text-[1.08rem] text-[#073B70] leading-snug mb-2">
                       {lang === 'ar'
                         ? `${news.titleAr}${news.appendSeasonYear ? ` ${seasonYear}` : ''}`
                         : `${news.titleFr}${news.appendSeasonYear ? ` ${seasonYear}` : ''}`}
                     </h3>
 
-                    <p className="text-[13px] text-[var(--scout-text-muted)] leading-relaxed">
+                    <p className="text-[13.5px] text-[#475569] leading-relaxed">
                       {lang === 'ar' ? news.summaryAr : news.summaryFr}
                     </p>
                   </div>
 
                   {news.isCta && (
-                    <div className="pt-2 border-t border-[var(--scout-border-subtle)]">
+                    <div className="pt-3 border-t border-[#E2E8F0]">
                       <button
                         type="button"
                         onClick={() => onNavigate('register')}
-                        className="group scout-btn scout-btn-primary text-[12.5px] min-h-[36px] px-4 whitespace-nowrap"
+                        className="group w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#F1F5FA] hover:bg-[#F47721] border border-[#CBD5E1] hover:border-[#F47721] text-[#073B70] hover:text-white text-[13px] font-bold py-2.5 px-4 transition-all whitespace-nowrap cursor-pointer"
                       >
                         <SolidUserPlusIcon className="w-4 h-4 shrink-0" />
                         <span>{lang === 'ar' ? 'انتقل إلى قسم التسجيل' : 'Aller à l’inscription'}</span>

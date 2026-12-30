@@ -23,7 +23,7 @@ export function PWAInstallButton({
   const { isInstallable, isInstalled, isIOS, promptInstall } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
-  // When redirected from public view to /?view=admin&app=admin&prompt_install=1 so the
+  // When redirected from public view to /admin?prompt_install=1 so the
   // browser loads admin-manifest.webmanifest fresh, open the focused install confirm dialog.
   useEffect(() => {
     if (typeof window === 'undefined' || mode !== 'admin') return;
@@ -44,21 +44,22 @@ export function PWAInstallButton({
 
   const isCorrectEntryForMode = () => {
     if (typeof window === 'undefined') return true;
+    const pathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
     const params = new URLSearchParams(window.location.search);
-    const hasAdminFlag = params.get('app') === 'admin' || params.get('view') === 'admin';
+    const isOnAdminPath = pathname === '/admin' || pathname.startsWith('/admin/');
+    const hasAdminFlag = isOnAdminPath || params.get('app') === 'admin' || params.get('view') === 'admin';
     if (isPlatformMode) {
       return !hasAdminFlag;
     }
-    return hasAdminFlag;
+    return isOnAdminPath;
   };
 
   const handleClick = async () => {
     if (typeof window !== 'undefined' && !isCorrectEntryForMode()) {
       if (isPlatformMode) {
-        window.location.assign('/');
-      } else {
-        window.location.assign('/?view=admin&app=admin&prompt_install=1');
+        return;
       }
+      window.location.assign('/admin?prompt_install=1');
       return;
     }
 
@@ -92,7 +93,7 @@ export function PWAInstallButton({
           collapsed ? 'px-2' : 'px-3'
         } ${className}`
       : variant === 'footer'
-      ? `min-h-[38px] px-4 rounded-md bg-white/10 hover:bg-[#F47721] border border-white/25 hover:border-[#F47721] text-white inline-flex items-center gap-2 text-[13px] font-bold transition-colors whitespace-nowrap cursor-pointer ${className}`
+      ? `group min-h-[38px] px-4 rounded-full bg-white/75 hover:bg-[#F47721] border border-[#073B70]/15 hover:border-[#F47721] text-[#073B70] hover:text-white inline-flex items-center gap-2 text-[13px] font-bold transition-colors whitespace-nowrap cursor-pointer shadow-xs ${className}`
       : variant === 'compact'
       ? `scout-btn scout-btn-outline min-h-[36px] px-3 text-[12px] border-[#F47721]/40 text-[#C4550B] hover:bg-[#FFF4EC] ${className}`
       : `scout-btn bg-[#F47721] hover:bg-[#DC6312] text-white min-h-[38px] px-3.5 text-[12.5px] ${className}`;
@@ -108,7 +109,7 @@ export function PWAInstallButton({
         title={collapsed ? buttonLabel : undefined}
         className={buttonClasses}
       >
-        <ButtonIcon className={`w-4 h-4 shrink-0 ${variant === 'footer' ? 'text-[#F47721]' : ''}`} />
+        <ButtonIcon className={`w-4 h-4 shrink-0 ${variant === 'footer' ? 'text-[#F47721] group-hover:text-white' : ''}`} />
         {!collapsed && <span className="truncate">{buttonLabel}</span>}
       </button>
 

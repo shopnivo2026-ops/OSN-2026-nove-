@@ -1634,15 +1634,96 @@ app.post('/api/admin/seed', requireAdmin, async (req: AuthRequest, res) => {
   }
 });
 
+// Dedicated Admin App HTML rewriting so Chrome/Android/iOS always receive
+// admin-manifest.webmanifest (id: /admin-app, scope: /admin) right from the initial response.
+const ADMIN_APP_TITLE = 'منظمة الكشاف الوطني — تطبيق الإدارة والمنخرطين';
+const ADMIN_APP_DESCRIPTION =
+  'التطبيق المستقل لإدارة منظمة الكشاف الوطني وبوابة المنخرطين — مندوبية جمعة سحيم';
+
+function isAdminHtmlRequest(req: express.Request): boolean {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  const pathname = (req.path || '/').replace(/\/+$/, '') || '/';
+  if (pathname.startsWith('/api/') || /\.[a-z0-9]{2,10}$/i.test(pathname)) {
+    return false;
+  }
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return true;
+  }
+  const qApp = req.query?.app;
+  const qView = req.query?.view;
+  return qApp === 'admin' || qView === 'admin';
+}
+
+function rewriteHtmlForAdminApp(html: string): string {
+  let out = html;
+  if (/<link\s[^>]*rel=["']manifest["'][^>]*>/i.test(out)) {
+    out = out.replace(
+      /<link\s[^>]*rel=["']manifest["'][^>]*>/i,
+      '<link rel="manifest" href="/admin-manifest.webmanifest" />'
+    );
+  } else {
+    out = out.replace(
+      /<\/head>/i,
+      '    <link rel="manifest" href="/admin-manifest.webmanifest" />\n  </head>'
+    );
+  }
+  out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${ADMIN_APP_TITLE}</title>`);
+  out = out.replace(
+    /<meta\s+name=["']description["'][^>]*>/i,
+    `<meta name="description" content="${ADMIN_APP_DESCRIPTION}" />`
+  );
+  out = out.replace(
+    /<meta\s+property=["']og:title["'][^>]*>/i,
+    `<meta property="og:title" content="${ADMIN_APP_TITLE}" />`
+  );
+  out = out.replace(
+    /<meta\s+property=["']og:description["'][^>]*>/i,
+    `<meta property="og:description" content="${ADMIN_APP_DESCRIPTION}" />`
+  );
+  out = out.replace(
+    /<meta\s+name=["']apple-mobile-web-app-title["'][^>]*>/i,
+    '<meta name="apple-mobile-web-app-title" content="الكشاف إدارة" />'
+  );
+  return out;
+}
+
 // Mount Vite middleware in dev, or serve static dist + asset fallbacks in production
 if (!isProduction) {
+  const fsMod = await import('fs');
   const { createServer: createViteServer } = await import('vite');
   const vite = await createViteServer({
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, allowedHosts: true },
     appType: 'spa',
   });
+
+  app.get('/admin-manifest.webmanifest', (_req, res) => {
+    const manifestPath = path.join(__dirname, 'public/admin-manifest.webmanifest');
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(manifestPath);
+  });
+
+  app.use(async (req, res, next) => {
+    if (!isAdminHtmlRequest(req)) {
+      next();
+      return;
+    }
+    try {
+      const templatePath = path.join(__dirname, 'index.html');
+      const rawHtml = fsMod.readFileSync(templatePath, 'utf-8');
+      const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+      const adminHtml = rewriteHtmlForAdminApp(transformed);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.status(200).send(adminHtml);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.use(vite.middlewares);
 } else {
+  const fsMod = await import('fs');
   const distPath = path.join(__dirname, 'dist');
   const indexHtmlPath = path.join(distPath, 'index.html');
 
@@ -1678,6 +1759,16 @@ if (!isProduction) {
       return;
     }
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (isAdminHtmlRequest(req)) {
+      try {
+        const rawHtml = fsMod.readFileSync(indexHtmlPath, 'utf-8');
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.status(200).send(rewriteHtmlForAdminApp(rawHtml));
+        return;
+      } catch {
+        // Fallback to sendFile if read fails
+      }
+    }
     res.sendFile(indexHtmlPath, (err) => {
       if (err && !res.headersSent) {
         res.status(500).end();

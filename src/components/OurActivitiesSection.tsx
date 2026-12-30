@@ -1,4 +1,4 @@
-import { useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   DEFAULT_ACTIVITIES,
@@ -7,6 +7,8 @@ import {
   type PortalActivityRecord,
 } from '../types/scout';
 import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
   CalendarIcon,
   CameraIcon,
   CloseIcon,
@@ -49,6 +51,7 @@ export function OurActivitiesSection({ lang, activities }: OurActivitiesSectionP
   const isAr = lang === 'ar';
   const [selectedCategory, setSelectedCategory] = useState<ActivityCategory | 'all'>('all');
   const [lightboxItem, setLightboxItem] = useState<DisplayActivityItem | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const displayItems: DisplayActivityItem[] =
     activities.length > 0
@@ -92,26 +95,62 @@ export function OurActivitiesSection({ lang, activities }: OurActivitiesSectionP
     'cultural',
   ];
 
+  const lightboxIndex = lightboxItem
+    ? filteredItems.findIndex((i) => i.key === lightboxItem.key)
+    : -1;
+
+  const navigateLightbox = (direction: 1 | -1) => {
+    if (filteredItems.length <= 1 || lightboxIndex === -1) return;
+    const nextIdx = (lightboxIndex + direction + filteredItems.length) % filteredItems.length;
+    setLightboxItem(filteredItems[nextIdx]);
+  };
+
+  useEffect(() => {
+    if (!lightboxItem) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxItem(null);
+      } else if (e.key === 'ArrowRight') {
+        navigateLightbox(isAr ? -1 : 1);
+      } else if (e.key === 'ArrowLeft') {
+        navigateLightbox(isAr ? 1 : -1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  });
+
   return (
     <section
       id="our-activities-section"
       aria-labelledby="our-activities-heading"
-      className="scout-section-canvas py-12"
+      className="scout-band-ivory scout-section-anchor py-14"
     >
       <div className="scout-container relative z-10 max-w-6xl">
-        {/* Section Heading */}
+        {/* Centered Editorial Hairline Kicker & Navy Heading */}
         <ScrollReveal variant="up">
-          <div className="text-center max-w-2xl mx-auto mb-6">
-            <div className="w-12 h-12 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[#073B70] flex items-center justify-center mx-auto mb-2.5">
-              <CameraIcon className="w-5.5 h-5.5" />
+          <div className="text-center max-w-2xl mx-auto mb-7">
+            <div className="flex items-center justify-center gap-3.5 mb-2">
+              <span className="h-px w-12 bg-[#073B70]/25" aria-hidden="true" />
+              <span className="font-[var(--font-display)] text-[13px] font-bold text-[#C4550B]">
+                {isAr ? 'مقتطفات مصورة من الميدان' : 'Instants captés sur le terrain'}
+              </span>
+              <span className="h-px w-12 bg-[#073B70]/25" aria-hidden="true" />
             </div>
-            <p className="font-[var(--font-display)] text-[0.8rem] font-bold text-[#C4550B] mb-1">
-              {isAr ? 'مقتطفات مصورة من الميدان' : 'Instants captés sur le terrain'}
-            </p>
-            <h2 id="our-activities-heading" className="scout-section-title">
-              {isAr ? 'أنشطتنا ومعرض الصور' : 'Nos activités et galerie photos'}
+            <h2
+              id="our-activities-heading"
+              className="font-[var(--font-display)] font-extrabold text-[2rem] text-[#052A52] leading-tight inline-flex items-center gap-2.5"
+            >
+              <span>{isAr ? 'أنشطتنا ومعرض الصور' : 'Nos activités et galerie photos'}</span>
+              <CameraIcon className="w-7 h-7 text-[#073B70]" />
             </h2>
-            <p className="text-[0.88rem] text-[var(--scout-text-muted)] mt-1 leading-relaxed">
+            <p className="text-[14.5px] text-[#475569] mt-1.5 leading-relaxed font-medium">
               {isAr
                 ? 'استكشف أبرز الأنشطة والمخيمات والمبادرات التطوعية التي تنظمها مندوبية جمعة سحيم لمنظمة الكشاف الوطني.'
                 : 'Découvrez les principaux camps, formations et actions citoyennes organisés par la délégation Jemaat Shaim.'}
@@ -120,21 +159,38 @@ export function OurActivitiesSection({ lang, activities }: OurActivitiesSectionP
         </ScrollReveal>
 
         {/* Category Filter Tabs */}
-        <div className="flex flex-wrap items-center justify-center gap-2 mb-7">
+        <div
+          role="tablist"
+          aria-label={isAr ? 'تصنيف الأنشطة' : 'Filtrer les activités'}
+          className="flex flex-wrap items-center justify-center gap-2 mb-7"
+        >
           {filterKeys.map((cat) => {
             const active = selectedCategory === cat;
+            const count =
+              cat === 'all'
+                ? displayItems.length
+                : displayItems.filter((item) => item.category === cat).length;
             return (
               <button
                 key={cat}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-4 py-1.5 rounded-full text-[12.5px] font-bold border transition-colors cursor-pointer ${
+                className={`min-h-[38px] px-4 py-1.5 rounded-full text-[12.5px] font-bold border transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
                   active
                     ? 'bg-[#073B70] border-[#073B70] text-white shadow-xs'
                     : 'bg-white border-[var(--scout-border)] text-[#243B53] hover:border-[#F47721] hover:text-[#073B70]'
                 }`}
               >
-                {isAr ? CATEGORY_LABELS[cat].ar : CATEGORY_LABELS[cat].fr}
+                <span>{isAr ? CATEGORY_LABELS[cat].ar : CATEGORY_LABELS[cat].fr}</span>
+                <span
+                  className={`text-[11px] tabular-nums ${
+                    active ? 'text-blue-200' : 'text-[#64748B]'
+                  }`}
+                >
+                  ({count})
+                </span>
               </button>
             );
           })}
@@ -158,23 +214,35 @@ export function OurActivitiesSection({ lang, activities }: OurActivitiesSectionP
               return (
                 <ScrollReveal key={item.key} variant="up" delayMs={Math.min(idx * 80, 320)} className="flex">
                   <article
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${title} — ${isAr ? 'عرض التفاصيل' : 'Voir les détails'}`}
                     onClick={() => setLightboxItem(item)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setLightboxItem(item);
+                      }
+                    }}
                     onMouseMove={(e: ReactMouseEvent<HTMLElement>) => {
                       const rect = e.currentTarget.getBoundingClientRect();
                       e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`);
                       e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
                     }}
-                    className="scout-card scout-spotlight scout-top-accent-hover overflow-hidden flex flex-col w-full cursor-pointer group"
+                    className="scout-card scout-spotlight scout-top-accent-hover overflow-hidden flex flex-col w-full cursor-pointer group outline-none focus-visible:ring-2 focus-visible:ring-[#F47721] focus-visible:ring-offset-2"
                   >
                     {/* Photo Banner */}
                     <div className="relative aspect-[16/10] bg-gradient-to-br from-[#073B70] to-[#0A4B8D] overflow-hidden shrink-0">
-                      {item.imageUrl ? (
+                      {item.imageUrl && !brokenImages[item.key] ? (
                         <img
                           src={item.imageUrl}
                           alt={title}
                           loading="lazy"
                           decoding="async"
                           referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenImages((prev) => ({ ...prev, [item.key]: true }))
+                          }
                           className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                         />
                       ) : (
@@ -239,20 +307,25 @@ export function OurActivitiesSection({ lang, activities }: OurActivitiesSectionP
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[95] bg-[#052A52]/75 backdrop-blur-[2px] flex items-center justify-center p-4"
+            className="fixed inset-0 z-[95] bg-[#052A52]/75 backdrop-blur-[2px] flex items-center justify-center p-4 scout-modal-backdrop"
             role="dialog"
             aria-modal="true"
+            aria-label={isAr ? lightboxItem.titleAr : lightboxItem.titleFr}
             onClick={() => setLightboxItem(null)}
           >
             <div
-              className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl border border-[var(--scout-border)]"
+              className="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl border border-[var(--scout-border)] scout-modal-panel"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="relative aspect-[16/9] bg-[#073B70] overflow-hidden">
-                {lightboxItem.imageUrl ? (
+                {lightboxItem.imageUrl && !brokenImages[lightboxItem.key] ? (
                   <img
                     src={lightboxItem.imageUrl}
                     alt={isAr ? lightboxItem.titleAr : lightboxItem.titleFr}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setBrokenImages((prev) => ({ ...prev, [lightboxItem.key]: true }))
+                    }
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -264,10 +337,44 @@ export function OurActivitiesSection({ lang, activities }: OurActivitiesSectionP
                   type="button"
                   onClick={() => setLightboxItem(null)}
                   aria-label={isAr ? 'إغلاق' : 'Fermer'}
-                  className="absolute top-3 end-3 w-9 h-9 rounded-full bg-white/95 text-[#073B70] hover:bg-red-50 hover:text-red-600 flex items-center justify-center shadow-md cursor-pointer"
+                  className="absolute top-3 end-3 w-10 h-10 rounded-full bg-white/95 text-[#073B70] hover:bg-red-50 hover:text-red-600 flex items-center justify-center shadow-md cursor-pointer transition-colors"
                 >
-                  <CloseIcon className="w-4 h-4" />
+                  <CloseIcon className="w-4.5 h-4.5" />
                 </button>
+                {filteredItems.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => navigateLightbox(-1)}
+                      aria-label={isAr ? 'النشاط السابق' : 'Activité précédente'}
+                      className="absolute top-1/2 -translate-y-1/2 start-3 w-10 h-10 rounded-full bg-white/92 text-[#073B70] hover:bg-[#F47721] hover:text-white flex items-center justify-center shadow-md cursor-pointer transition-colors"
+                    >
+                      {isAr ? (
+                        <ArrowRightIcon className="w-4.5 h-4.5" />
+                      ) : (
+                        <ArrowLeftIcon className="w-4.5 h-4.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateLightbox(1)}
+                      aria-label={isAr ? 'النشاط التالي' : 'Activité suivante'}
+                      className="absolute top-1/2 -translate-y-1/2 end-3 w-10 h-10 rounded-full bg-white/92 text-[#073B70] hover:bg-[#F47721] hover:text-white flex items-center justify-center shadow-md cursor-pointer transition-colors"
+                    >
+                      {isAr ? (
+                        <ArrowLeftIcon className="w-4.5 h-4.5" />
+                      ) : (
+                        <ArrowRightIcon className="w-4.5 h-4.5" />
+                      )}
+                    </button>
+                    <div
+                      dir="ltr"
+                      className="absolute bottom-3 end-3 px-2.5 py-1 rounded-md bg-[#052A52]/80 text-white text-[11.5px] font-bold tabular-nums backdrop-blur-xs"
+                    >
+                      {lightboxIndex + 1} / {filteredItems.length}
+                    </div>
+                  </>
+                )}
               </div>
               <div className="p-6 space-y-3 text-start">
                 <div className="flex flex-wrap items-center gap-2">

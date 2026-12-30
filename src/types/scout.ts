@@ -1,6 +1,14 @@
 export type Language = 'ar' | 'fr';
 
-export type PageView = 'home' | 'register' | 'track' | 'admin';
+export type PageView =
+  | 'home'
+  | 'organization'
+  | 'activities'
+  | 'video'
+  | 'partners'
+  | 'register'
+  | 'track'
+  | 'admin';
 
 export type ScoutStage = 'baraem' | 'ashbal' | 'kashaf' | 'motaqadem' | 'jawwala' | 'qada';
 
@@ -248,7 +256,7 @@ export const DEFAULT_SETTINGS: DelegationSettings = {
 
 export const DEFAULT_SITE_IMAGES: SiteImages = {
   heroImageUrl: '/src/assets/images/hero_scouts_flag_opt.webp',
-  aboutImageUrl: '/src/assets/images/activity_camp_forest_1797757974942.jpg',
+  aboutImageUrl: '/assets/aistudio/activity_camp_forest_opt.webp',
 };
 
 export const SCOUT_TROOPS = [
@@ -480,7 +488,7 @@ export const DEFAULT_ACTIVITIES: ActivityItem[] = [
     date: '2026-07-15',
     locationAr: 'غابة أرز الأطلس — إفران',
     locationFr: 'Forêt de cèdres — Ifrane',
-    imageUrl: '/src/assets/images/activity_camp_forest_1797757974942.jpg',
+    imageUrl: '/assets/aistudio/activity_camp_forest_opt.webp',
     participantsCount: 120,
   },
   {
@@ -493,7 +501,7 @@ export const DEFAULT_ACTIVITIES: ActivityItem[] = [
     date: '2026-03-22',
     locationAr: 'نواحي جمعة سحيم — إقليم آسفي',
     locationFr: 'Environs de Jemaat Shaim — Safi',
-    imageUrl: '/src/assets/images/activity_community_service_1797757974606.jpg',
+    imageUrl: '/assets/aistudio/activity_community_service_opt.webp',
     participantsCount: 95,
   },
   {

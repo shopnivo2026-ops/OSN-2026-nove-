@@ -25,20 +25,20 @@ interface VideoChapter {
   labelFr: string;
 }
 
-const VIDEO_SRC = '/assets/aistudio/scout_activities_highlights_2026.mp4?v=2';
-const POSTER_SRC = '/assets/aistudio/scout_activities_poster_2026.webp';
+const VIDEO_SRC = '/assets/aistudio/scout_activities_highlights_2026.mp4?v=5';
+const POSTER_SRC = '/assets/aistudio/scout_activities_poster_2026.webp?v=5';
 const DOWNLOAD_NAME = 'osn-jemaat-shaim-activities-2026.mp4';
 const DEFAULT_DURATION = 36;
 
 const VIDEO_CHAPTERS: VideoChapter[] = [
-  { id: 'intro', time: 0, labelAr: 'الشعار', labelFr: 'Emblème' },
-  { id: 'field', time: 3.6, labelAr: 'القيادة والميدان', labelFr: 'Discipline' },
-  { id: 'workshops', time: 10.1, labelAr: 'الورشات', labelFr: 'Ateliers' },
-  { id: 'citizenship', time: 13.3, labelAr: 'المواطنة', labelFr: 'Citoyenneté' },
-  { id: 'meetings', time: 16.4, labelAr: 'اللقاءات', labelFr: 'Rencontres' },
-  { id: 'cadres', time: 19.6, labelAr: 'الأطر', labelFr: 'Cadres' },
-  { id: 'youth', time: 25.9, labelAr: 'الشباب', labelFr: 'Jeunesse' },
-  { id: 'outro', time: 32.0, labelAr: 'الختام', labelFr: 'Conclusion' },
+  { id: 'intro', time: 0, labelAr: 'الافتتاح', labelFr: 'Ouverture' },
+  { id: 'meetings', time: 3.1, labelAr: 'اللقاءات', labelFr: 'Rencontres' },
+  { id: 'cadres', time: 8.6, labelAr: 'الأطر', labelFr: 'Cadres' },
+  { id: 'community', time: 14.2, labelAr: 'المجتمع', labelFr: 'Communauté' },
+  { id: 'training', time: 17.0, labelAr: 'الخبرات', labelFr: 'Expériences' },
+  { id: 'discipline', time: 22.6, labelAr: 'التكوين', labelFr: 'Formation' },
+  { id: 'youth', time: 28.2, labelAr: 'الشباب', labelFr: 'Jeunesse' },
+  { id: 'outro', time: 33.4, labelAr: 'الختام', labelFr: 'Conclusion' },
 ];
 
 function formatTime(sec: number): string {
@@ -62,6 +62,7 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
   const isAr = lang === 'ar';
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const chapterBarRef = useRef<HTMLDivElement | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const pendingActionRef = useRef<{ unmute?: boolean; seekTo?: number } | null>(null);
 
@@ -292,6 +293,20 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
     setCurrentTime(nextTime);
   };
 
+  const seekByDelta = (deltaSec: number) => {
+    const video = videoRef.current;
+    if (!video || !duration || videoError) return;
+    if (!shouldLoadVideo) {
+      pendingActionRef.current = { seekTo: Math.max(0, deltaSec) };
+      setCurrentTime(Math.max(0, deltaSec));
+      setShouldLoadVideo(true);
+      return;
+    }
+    const next = Math.min(duration, Math.max(0, video.currentTime + deltaSec));
+    video.currentTime = next;
+    setCurrentTime(next);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'BUTTON' || tag === 'A') return;
@@ -304,20 +319,52 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
     } else if (e.key.toLowerCase() === 'f') {
       e.preventDefault();
       handleToggleFullscreen();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      seekByDelta(isAr ? -5 : 5);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      seekByDelta(isAr ? 5 : -5);
     }
   };
 
   const progress = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
   const activeChapterId = getActiveChapterId(currentTime);
 
+  useEffect(() => {
+    const bar = chapterBarRef.current;
+    if (!bar) return;
+    const activeBtn = bar.querySelector<HTMLElement>(`[data-chapter-id="${activeChapterId}"]`);
+    if (!activeBtn) return;
+    const targetLeft =
+      activeBtn.offsetLeft - bar.clientWidth / 2 + activeBtn.offsetWidth / 2;
+    bar.scrollTo({ left: targetLeft, behavior: 'smooth' });
+  }, [activeChapterId]);
+
   return (
     <section
       id="activities-video-section"
       aria-labelledby="activities-video-heading"
       data-testid="activities-video-section"
-      className="bg-[#FAFBFD] border-t border-[var(--scout-border-subtle)] py-10"
+      className="scout-band-navy scout-section-anchor py-12 flex-1"
     >
       <div className="scout-container max-w-6xl">
+        <ScrollReveal variant="up">
+          <div className="text-center max-w-2xl mx-auto mb-8">
+            <div className="flex items-center justify-center gap-3.5 mb-2">
+              <span className="h-px w-12 bg-[#073B70]/25" aria-hidden="true" />
+              <span className="font-[var(--font-display)] text-[13px] font-bold text-[#C4550B]">
+                {isAr ? `ملخص الأنشطة • ${seasonYear}` : `Résumé des activités • ${seasonYear}`}
+              </span>
+              <span className="h-px w-12 bg-[#073B70]/25" aria-hidden="true" />
+            </div>
+            <h2
+              className="font-[var(--font-display)] font-extrabold text-[1.95rem] text-[#073B70] leading-tight"
+            >
+              {isAr ? 'الفيديو التعريفي للمندوبية' : 'Vidéo de présentation de la délégation'}
+            </h2>
+          </div>
+        </ScrollReveal>
         <ScrollReveal variant="clip">
           <div
             ref={containerRef}
@@ -327,38 +374,35 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
             onKeyDown={handleKeyDown}
             className={
               isFullscreen
-                ? 'relative w-full h-screen bg-[#041E3A] flex flex-col justify-center overflow-hidden outline-none'
-                : 'relative w-full rounded-[var(--radius-lg)] bg-white border border-[var(--scout-border)] shadow-[var(--shadow-sm)] p-5 sm:p-6 flex flex-col gap-4 scout-interactive-card scout-top-accent-hover outline-none focus-visible:ring-2 focus-visible:ring-[#073B70]/30'
+                ? 'relative w-full h-screen bg-white flex flex-col justify-center overflow-hidden outline-none'
+                : 'scout-glass-card-dark relative w-full p-5 sm:p-6 flex flex-col gap-4 outline-none focus-visible:ring-2 focus-visible:ring-[#F47721]/50'
             }
           >
-            {/* Unified Header & Controls Row matching platform cards */}
+            {/* Sleek Frosted Glass Header & Controls Row matching the new platform */}
             <div
               className={
                 isFullscreen
-                  ? 'w-full bg-white border-t border-[#E6EEF8] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 order-2'
+                  ? 'w-full bg-white/95 backdrop-blur-md border-t border-[#E6EEF8] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 order-2'
                   : 'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3'
               }
             >
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="w-12 h-12 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[#334155] flex items-center justify-center shrink-0 transition-transform duration-300 hover:scale-105">
-                  <SolidFilmIcon className="w-5.5 h-5.5" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-full bg-white/80 border border-white text-[#073B70] shadow-xs flex items-center justify-center shrink-0 transition-transform duration-300 hover:scale-105">
+                  <SolidFilmIcon className="w-5 h-5" />
                 </div>
                 <div className="min-w-0 text-start">
-                  <p className="font-[var(--font-display)] text-xs font-bold text-[#C4550B] mb-0.5">
-                    {isAr ? `ملخص الأنشطة • ${seasonYear}` : `Résumé des activités • ${seasonYear}`}
-                  </p>
                   <h2
                     id="activities-video-heading"
-                    className="font-[var(--font-display)] font-extrabold text-[1.15rem] sm:text-[1.24rem] text-[#073B70] leading-snug"
+                    className="font-[var(--font-display)] font-extrabold text-[1.1rem] sm:text-[1.2rem] text-[#073B70] leading-snug"
                   >
                     {isAr
                       ? 'أبرز الأنشطة والمحطات الكشفية'
                       : 'Moments forts de nos activités'}
                   </h2>
-                  <p className="text-[13px] text-[var(--scout-text-muted)] mt-0.5">
+                  <p className="text-[12.5px] font-medium text-[var(--scout-text-muted)]">
                     {isAr
-                      ? 'ملخص مصوّر لأبرز أنشطة مندوبية جمعة سحيم بإيقاع كشفي عسكري'
-                      : 'Rétrospective de la délégation Jemaat Shaim sur rythme de marche scoute'}
+                      ? 'صور ميدانية بعناوين سفلية وإيقاع كشفي عسكري'
+                      : 'Galerie vidéo plein cadre sur rythme de marche scoute'}
                   </p>
                 </div>
               </div>
@@ -366,7 +410,7 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
               <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                 <span
                   dir="ltr"
-                  className="text-[11.5px] font-bold text-[#334155] bg-[#F1F5F9] border border-[#CBD5E1] rounded-md px-2.5 py-1 tabular-nums whitespace-nowrap"
+                  className="text-[11.5px] font-bold text-[#073B70] bg-white/75 border border-white/90 rounded-full px-3 py-1 tabular-nums whitespace-nowrap shadow-xs"
                 >
                   {formatTime(currentTime)} / {formatTime(duration)}
                 </span>
@@ -384,9 +428,9 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                         : 'Couper le son'
                   }
                   data-testid="hero-video-mute"
-                  className={`h-8 px-2.5 rounded-md text-[11.5px] font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`h-8 px-3 rounded-full text-[11.5px] font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap shadow-xs ${
                     isMuted
-                      ? 'bg-[#FFF7F0] hover:bg-[#F47721] text-[#C4550B] hover:text-white border-[#F6C8A5]'
+                      ? 'bg-[#FFF7F0]/90 hover:bg-[#F47721] text-[#C4550B] hover:text-white border-[#F6C8A5]'
                       : 'bg-[#073B70] hover:bg-[#052A52] text-white border-[#073B70]'
                   }`}
                 >
@@ -408,7 +452,7 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                   onClick={handleReplay}
                   title={isAr ? 'إعادة التشغيل من البداية' : 'Rejouer'}
                   aria-label={isAr ? 'إعادة التشغيل' : 'Rejouer'}
-                  className="w-8 h-8 rounded-md bg-[#F1F5F9] hover:bg-[#073B70] text-[#334155] hover:text-white border border-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-full bg-white/75 hover:bg-[#073B70] text-[#073B70] hover:text-white border border-white/90 shadow-xs flex items-center justify-center transition-colors cursor-pointer shrink-0"
                 >
                   <RotateCcwIcon className="w-3.5 h-3.5" />
                 </button>
@@ -418,7 +462,7 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                   download={DOWNLOAD_NAME}
                   title={isAr ? 'تحميل الفيديو' : 'Télécharger la vidéo'}
                   aria-label={isAr ? 'تحميل الفيديو' : 'Télécharger la vidéo'}
-                  className="w-8 h-8 rounded-md bg-[#F1F5F9] hover:bg-[#073B70] text-[#334155] hover:text-white border border-[#CBD5E1] flex items-center justify-center transition-colors shrink-0"
+                  className="w-8 h-8 rounded-full bg-white/75 hover:bg-[#073B70] text-[#073B70] hover:text-white border border-white/90 shadow-xs flex items-center justify-center transition-colors shrink-0"
                 >
                   <DownloadIcon className="w-3.5 h-3.5" />
                 </a>
@@ -445,7 +489,7 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                         : 'Plein écran'
                   }
                   data-testid="hero-video-fullscreen"
-                  className="w-8 h-8 rounded-md bg-[#F1F5F9] hover:bg-[#073B70] text-[#334155] hover:text-white border border-[#CBD5E1] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-full bg-white/75 hover:bg-[#073B70] text-[#073B70] hover:text-white border border-white/90 shadow-xs flex items-center justify-center transition-colors cursor-pointer shrink-0"
                 >
                   {isFullscreen ? (
                     <MinimizeIcon className="w-3.5 h-3.5" />
@@ -467,7 +511,7 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                         : 'Lire'
                   }
                   data-testid="hero-video-toggle"
-                  className="w-8 h-8 rounded-md bg-[#073B70] hover:bg-[#052A52] text-white shadow-xs flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  className="w-8 h-8 rounded-full bg-[#073B70] hover:bg-[#052A52] text-white shadow-xs flex items-center justify-center transition-colors cursor-pointer shrink-0"
                 >
                   {isPlaying ? (
                     <PauseIcon className="w-3.5 h-3.5" />
@@ -490,15 +534,15 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                 data-testid="hero-video-frame"
                 className={
                   isFullscreen
-                    ? 'relative flex-1 min-h-0 w-full flex flex-col bg-[#041E3A]'
-                    : 'relative w-full rounded-[var(--radius-md)] overflow-hidden border border-[var(--scout-border-subtle)] bg-[#073B70] flex flex-col shadow-xs'
+                    ? 'relative flex-1 min-h-0 w-full flex flex-col bg-white'
+                    : 'relative w-full rounded-[var(--radius-md)] overflow-hidden border border-[#DCE4EE] bg-white flex flex-col shadow-xs'
                 }
               >
                 <div
                   className={
                     isFullscreen
-                      ? 'relative flex-1 min-h-0 w-full flex items-center justify-center'
-                      : 'relative w-full aspect-video bg-[#073B70]'
+                      ? 'relative flex-1 min-h-0 w-full flex items-center justify-center bg-white'
+                      : 'relative w-full aspect-video bg-white'
                   }
                 >
                   {!videoError ? (
@@ -527,12 +571,12 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                       }
                       className={`block cursor-pointer w-full h-full ${
                         isFullscreen
-                          ? 'max-w-full max-h-full object-contain bg-[#041E3A]'
-                          : 'object-cover bg-[#073B70]'
+                          ? 'max-w-full max-h-full object-contain bg-white'
+                          : 'object-cover bg-white'
                       }`}
                     />
                   ) : (
-                    <div className="relative w-full h-full flex items-center justify-center bg-[#073B70]">
+                    <div className="relative w-full h-full flex items-center justify-center bg-white">
                       <img
                         src={POSTER_SRC}
                         alt={
@@ -542,10 +586,10 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                         }
                         loading="lazy"
                         decoding="async"
-                        className="w-full h-full object-cover opacity-50"
+                        className="w-full h-full object-cover opacity-35"
                       />
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center bg-[#073B70]/65">
-                        <p className="font-[var(--font-display)] font-bold text-sm sm:text-base text-white">
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center bg-white/85">
+                        <p className="font-[var(--font-display)] font-bold text-sm sm:text-base text-[#073B70]">
                           {isAr
                             ? 'تعذّر تشغيل الفيديو حالياً'
                             : 'Impossible de lire la vidéo pour le moment'}
@@ -594,48 +638,57 @@ export function HeroVideoShowcase({ lang, seasonYear }: HeroVideoShowcaseProps) 
                   )}
                 </div>
 
-                {/* RTL-aware interactive seek bar cleanly beneath the video frame */}
+                {/* RTL-aware interactive seek bar with generous hit area beneath the video frame */}
                 <button
                   type="button"
                   onClick={handleSeek}
                   aria-label={
                     isAr ? 'تقديم أو إرجاع الفيديو' : 'Naviguer dans la vidéo'
                   }
-                  className="group relative block w-full h-[7px] hover:h-[9px] bg-[#E3ECF7] hover:bg-[#D5E3F3] cursor-pointer transition-[height,background-color] duration-150 border-0 p-0 shrink-0"
+                  className="group relative flex items-center w-full h-4 bg-[#F1F5FA] hover:bg-[#E3ECF7] cursor-pointer transition-colors duration-150 border-0 px-0 shrink-0"
                 >
-                  <span
-                    className="block h-full bg-[#F47721] transition-[width] duration-150 ease-linear"
-                    style={{ width: `${progress}%` }}
-                  />
+                  <span className="relative block w-full h-[6px] group-hover:h-[8px] bg-[#DCE7F4] transition-[height] duration-150">
+                    <span
+                      className="block h-full bg-[#F47721] transition-[width] duration-150 ease-linear relative"
+                      style={{ width: `${progress}%` }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1/2 -translate-y-1/2 end-0 translate-x-1/2 w-3 h-3 rounded-full bg-[#F47721] ring-2 ring-white shadow-xs opacity-0 group-hover:opacity-100 transition-opacity duration-150"
+                      />
+                    </span>
+                  </span>
                 </button>
               </div>
 
-              {/* Interactive Chapter Jump Bar synced to playback */}
+                {/* Interactive Frosted Glass Chapter Jump Bar synced to playback */}
               {!isFullscreen && (
                 <div
+                  ref={chapterBarRef}
                   role="tablist"
                   aria-label={isAr ? 'محطات الفيديو' : 'Chapitres de la vidéo'}
-                  className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                  className="relative flex items-center gap-1.5 overflow-x-auto scout-tabs-scroll pb-0.5"
                 >
                   {VIDEO_CHAPTERS.map((chapter) => {
                     const isActive = activeChapterId === chapter.id;
                     return (
                       <button
                         key={chapter.id}
+                        data-chapter-id={chapter.id}
                         type="button"
                         role="tab"
                         aria-selected={isActive}
                         onClick={() => handleJumpChapter(chapter.time)}
-                        className={`h-8 px-3 rounded-md text-[12px] font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                        className={`h-8 px-3.5 rounded-full text-[12px] font-bold border transition-all cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 shadow-xs ${
                           isActive
-                            ? 'bg-[#073B70] text-white border-[#073B70] shadow-xs'
-                            : 'bg-[#F8FAFC] hover:bg-[#EEF4FC] text-[#334155] hover:text-[#073B70] border-[#CBD5E1]'
+                            ? 'bg-[#073B70] text-white border-[#073B70]'
+                            : 'bg-white/75 hover:bg-white text-[#073B70] border-white/90'
                         }`}
                       >
                         <span
                           dir="ltr"
                           className={`text-[10.5px] tabular-nums ${
-                            isActive ? 'text-[#FBC9A5]' : 'text-[#64748B]'
+                            isActive ? 'text-[#FBC9A5]' : 'text-[#52657A]'
                           }`}
                         >
                           {formatTime(chapter.time)}

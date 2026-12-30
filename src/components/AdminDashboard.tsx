@@ -170,7 +170,13 @@ export function AdminDashboard({
   const [memberPendingCount, setMemberPendingCount] = useState(0);
   const [authReady, setAuthReady] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTabId>('registrations');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('osn_admin_sidebar_collapsed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState<string | null>(null);
@@ -222,6 +228,34 @@ export function AdminDashboard({
       setAuthReady(true);
     });
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('osn_admin_sidebar_collapsed_v1', sidebarCollapsed ? '1' : '0');
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    const hasModal =
+      Boolean(replyModalReg) ||
+      Boolean(confirmDeleteMember) ||
+      confirmBatchDelete ||
+      confirmResetData ||
+      Boolean(previewReceipt);
+    if (!hasModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (replyModalReg) setReplyModalReg(null);
+      else if (confirmDeleteMember) setConfirmDeleteMember(null);
+      else if (confirmBatchDelete) setConfirmBatchDelete(false);
+      else if (confirmResetData) setConfirmResetData(false);
+      else if (previewReceipt) setPreviewReceipt(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [replyModalReg, confirmDeleteMember, confirmBatchDelete, confirmResetData, previewReceipt]);
 
   const handleSessionExpired = useCallback(() => {
     const expiredMsg = isAr
@@ -839,6 +873,24 @@ export function AdminDashboard({
                         ? `عرض ${filteredRegistrations.length} من أصل ${registrations.length} طلب`
                         : `${filteredRegistrations.length} sur ${registrations.length} demande(s)`}
                     </p>
+                    {(searchQuery.trim() !== '' ||
+                      statusFilter !== 'all' ||
+                      troopFilter !== 'all' ||
+                      stageFilter !== 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setStatusFilter('all');
+                          setTroopFilter('all');
+                          setStageFilter('all');
+                        }}
+                        className="inline-flex items-center gap-1 text-[12px] font-bold text-[#C4550B] hover:text-[#073B70] transition-colors cursor-pointer"
+                      >
+                        <CloseIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'إعادة ضبط الفلاتر' : 'Réinitialiser'}</span>
+                      </button>
+                    )}
                   </div>
 
                   {selectedCodes.length > 0 && (
@@ -892,8 +944,28 @@ export function AdminDashboard({
               </div>
 
               {filteredRegistrations.length === 0 ? (
-                <div className="bg-white rounded-[var(--radius-lg)] border border-[var(--scout-border)] p-10 text-center text-[#52657A]">
-                  {isAr ? 'لا توجد طلبات مطابقة للبحث.' : 'Aucune demande correspondante.'}
+                <div className="bg-white rounded-[var(--radius-lg)] border border-[var(--scout-border)] p-10 text-center space-y-3 text-[#52657A]">
+                  <p className="text-[13.5px] font-semibold">
+                    {isAr ? 'لا توجد طلبات مطابقة للبحث.' : 'Aucune demande correspondante.'}
+                  </p>
+                  {(searchQuery.trim() !== '' ||
+                    statusFilter !== 'all' ||
+                    troopFilter !== 'all' ||
+                    stageFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setStatusFilter('all');
+                        setTroopFilter('all');
+                        setStageFilter('all');
+                      }}
+                      className="scout-btn scout-btn-outline min-h-[36px] px-4 text-[12.5px]"
+                    >
+                      <RotateCcwIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? 'إظهار جميع الطلبات' : 'Afficher toutes les demandes'}</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] overflow-hidden">

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Language } from '../types/scout';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
@@ -8,10 +9,12 @@ import {
   CalendarCheckIcon,
   CameraIcon,
   ClipboardCheckIcon,
+  CloseIcon,
   FileTextIcon,
   InboxIcon,
   LogOutIcon,
   PanelLeftIcon,
+  SearchIcon,
   SettingsIcon,
   SolidMegaphoneIcon,
   TableIcon,
@@ -242,8 +245,20 @@ export function AdminSidebar({
   onSignOut,
 }: AdminSidebarProps) {
   const isAr = lang === 'ar';
+  const [navSearch, setNavSearch] = useState('');
   const groups: AdminNavItem['group'][] = ['members', 'programs', 'governance', 'system'];
   const isCompact = collapsed;
+  const trimmedSearch = isCompact ? '' : navSearch.trim().toLowerCase();
+  const matchesSearch = (item: AdminNavItem) => {
+    if (!trimmedSearch) return true;
+    return (
+      item.labelAr.toLowerCase().includes(trimmedSearch) ||
+      item.labelFr.toLowerCase().includes(trimmedSearch) ||
+      item.descAr.toLowerCase().includes(trimmedSearch) ||
+      item.descFr.toLowerCase().includes(trimmedSearch)
+    );
+  };
+  const totalMatches = ADMIN_NAV_ITEMS.filter(matchesSearch).length;
 
   return (
     <aside
@@ -297,21 +312,62 @@ export function AdminSidebar({
           </button>
         </div>
 
+        {/* Quick Section Search (expanded sidebar only) */}
+        {!isCompact && (
+          <div className="px-3 pt-2.5 pb-1 shrink-0">
+            <div className="relative">
+              <SearchIcon className="w-3.5 h-3.5 text-slate-400 absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={navSearch}
+                onChange={(e) => setNavSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && navSearch) {
+                    e.stopPropagation();
+                    setNavSearch('');
+                  }
+                }}
+                placeholder={isAr ? 'ابحث في الأقسام...' : 'Rechercher une section...'}
+                aria-label={isAr ? 'بحث سريع في أقسام الإدارة' : 'Recherche rapide dans le menu'}
+                className="w-full h-9 ps-8 pe-8 rounded-lg bg-[#F5F8FC] border border-[#D7E0EC] text-[12px] font-medium text-[#073B70] placeholder:text-[#7D90A4] focus:bg-white focus:border-[#073B70] outline-none transition-colors"
+              />
+              {navSearch && (
+                <button
+                  type="button"
+                  onClick={() => setNavSearch('')}
+                  aria-label={isAr ? 'مسح البحث' : 'Effacer la recherche'}
+                  className="absolute top-1/2 -translate-y-1/2 end-1.5 w-6 h-6 rounded flex items-center justify-center text-slate-400 hover:text-[#073B70] cursor-pointer"
+                >
+                  <CloseIcon className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Grouped Navigation Links */}
         <nav
           aria-label={isAr ? 'أقسام الإدارة' : 'Sections d’administration'}
-          className="flex-1 overflow-y-auto scout-dropdown-scroll px-2.5 py-3 space-y-4"
+          className="flex-1 overflow-y-auto scout-dropdown-scroll px-2.5 py-2.5 space-y-4"
         >
-          {groups.map((groupKey) => {
-            const items = ADMIN_NAV_ITEMS.filter((item) => item.group === groupKey);
-            return (
-              <div key={groupKey} className="space-y-1">
-                {!isCompact && (
-                  <p className="px-2.5 pb-1 text-[11.5px] font-bold text-[#64748B]">
-                    {isAr ? GROUP_LABELS[groupKey].ar : GROUP_LABELS[groupKey].fr}
-                  </p>
-                )}
-                {isCompact && <div className="h-px bg-[var(--scout-border-subtle)] mx-2 my-1" />}
+          {totalMatches === 0 ? (
+            <p className="text-center text-[12px] text-[#64748B] px-2 py-6">
+              {isAr ? 'لا يوجد قسم مطابق للبحث.' : 'Aucune section trouvée.'}
+            </p>
+          ) : (
+            groups.map((groupKey) => {
+              const items = ADMIN_NAV_ITEMS.filter(
+                (item) => item.group === groupKey && matchesSearch(item)
+              );
+              if (items.length === 0) return null;
+              return (
+                <div key={groupKey} className="space-y-1">
+                  {!isCompact && (
+                    <p className="px-2.5 pb-1 text-[11.5px] font-bold text-[#64748B]">
+                      {isAr ? GROUP_LABELS[groupKey].ar : GROUP_LABELS[groupKey].fr}
+                    </p>
+                  )}
+                  {isCompact && <div className="h-px bg-[var(--scout-border-subtle)] mx-2 my-1" />}
                 {items.map((item) => {
                   const isActive = activeTab === item.id;
                   const countText =
@@ -371,8 +427,9 @@ export function AdminSidebar({
                   );
                 })}
               </div>
-            );
-          })}
+              );
+            })
+          )}
         </nav>
 
         {/* Sidebar Footer: Account & Sign Out */}

@@ -1,28 +1,26 @@
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  FacebookIcon,
-  InstagramIcon,
-  PhoneIcon,
-  SolidHikerFlagIcon,
+  ChevronDownIcon,
+  SolidAwardIcon,
+  SolidCalendarEventsIcon,
+  SolidFilmIcon,
   SolidSearchBadgeIcon,
-  SolidTentIcon,
-  SolidTroopFlagIcon,
   SolidUserPlusIcon,
   SolidUsersIcon,
-  WhatsAppIcon,
 } from './ScoutIcons';
 import { getTranslations } from '../i18n/translations';
 import {
-  DEFAULT_SITE_IMAGES,
   type DelegationSettings,
   type DelegationStats,
   type Language,
   type PageView,
 } from '../types/scout';
-import { buildWhatsAppUrl } from '../utils/portalHelpers';
 import { AnimatedCounter } from './AnimatedCounter';
+
+const ANNIVERSARY_EMBLEM_SRC = '/assets/aistudio/emblem_13_hero_opt.webp';
+const OFFICIAL_LOGO_SRC = '/assets/aistudio/emblem_osn_opt.webp';
 
 interface HeroSectionProps {
   lang: Language;
@@ -30,401 +28,336 @@ interface HeroSectionProps {
   settings: DelegationSettings;
   heroImageUrl?: string;
   onNavigate: (view: PageView) => void;
+  onJumpToSection?: (sectionId: string, fallbackView: PageView) => void;
   onScrollToForm?: () => void;
 }
 
 export function HeroSection({
   lang,
   stats,
-  settings,
-  heroImageUrl,
   onNavigate,
+  onJumpToSection,
   onScrollToForm,
 }: HeroSectionProps) {
   const t = getTranslations(lang);
   const isRtl = lang === 'ar';
-  const sectionRef = useRef<HTMLElement>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
 
-  // Smooth scroll-linked parallax using CSS custom property (zero React re-renders)
   useEffect(() => {
-    const el = sectionRef.current;
-    if (!el || typeof window === 'undefined') return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const node = sectionRef.current;
+    if (!node || typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
 
     let rafId = 0;
+    let cachedHeight = Math.max(1, node.offsetHeight || window.innerHeight);
+
+    const measureAndUpdate = () => {
+      rafId = 0;
+      cachedHeight = Math.max(1, node.offsetHeight || window.innerHeight);
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      const ratio = Math.min(1, Math.max(0, scrollTop / cachedHeight));
+      node.style.setProperty('--hero-parallax', ratio.toFixed(3));
+    };
+
     const updateParallax = () => {
       rafId = 0;
-      const height = Math.max(1, el.offsetHeight);
-      const rect = el.getBoundingClientRect();
-      const progress = Math.min(1, Math.max(0, -rect.top / height));
-      el.style.setProperty('--hero-parallax', progress.toFixed(4));
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      if (scrollTop > cachedHeight * 1.15) return;
+      const ratio = Math.min(1, Math.max(0, scrollTop / cachedHeight));
+      node.style.setProperty('--hero-parallax', ratio.toFixed(3));
     };
 
     const onScroll = () => {
       if (!rafId) rafId = window.requestAnimationFrame(updateParallax);
     };
 
-    updateParallax();
+    const onResize = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(measureAndUpdate);
+    };
+
+    measureAndUpdate();
     window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
     return () => {
       window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('resize', onResize);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, []);
 
-  const handleStatPointerMove = (e: ReactMouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
-    const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100;
-    e.currentTarget.style.setProperty('--mx', `${x.toFixed(1)}%`);
-    e.currentTarget.style.setProperty('--my', `${y.toFixed(1)}%`);
-  };
-
-  const statCards = [
+  const metrics = [
     {
       id: 'members',
       label: t.statMembers,
-      sub: t.statMembersSub,
       value: stats.membersCount,
       suffix: '+',
-      icon: SolidUsersIcon,
-      accent: 'text-[#F47721]',
-      iconBg: 'bg-[#F1F5F9] text-[#334155] border border-[#CBD5E1]',
       testId: 'counter-members',
     },
     {
       id: 'activities',
       label: t.statActivities,
-      sub: t.statActivitiesSub,
       value: stats.activitiesCount,
       suffix: '+',
-      icon: SolidHikerFlagIcon,
-      accent: 'text-[#073B70]',
-      iconBg: 'bg-[#EEF2F6] text-[#334155] border border-[#CBD5E1]',
       testId: 'counter-activities',
     },
     {
       id: 'camps',
       label: t.statCamps,
-      sub: t.statCampsSub,
       value: stats.campsCount,
       suffix: '+',
-      icon: SolidTentIcon,
-      accent: 'text-[#F47721]',
-      iconBg: 'bg-[#F1F5F9] text-[#334155] border border-[#CBD5E1]',
       testId: 'counter-camps',
     },
     {
       id: 'troops',
       label: t.statTroops,
-      sub: t.statTroopsSub,
       value: stats.troopsCount,
       suffix: '',
-      icon: SolidTroopFlagIcon,
-      accent: 'text-[#073B70]',
-      iconBg: 'bg-[#EEF2F6] text-[#334155] border border-[#CBD5E1]',
       testId: 'counter-troops',
     },
   ];
 
-  const socialLinks = [
-    {
-      id: 'instagram',
-      label: 'Instagram',
-      href: settings.instagramUrl || 'https://instagram.com',
-      icon: InstagramIcon,
-    },
-    {
-      id: 'whatsapp',
-      label: 'WhatsApp',
-      href: buildWhatsAppUrl(
-        settings.whatsapp,
-        lang === 'ar'
-          ? 'مرحباً، أود الاستفسار حول التسجيل في منظمة الكشاف الوطني — مندوبية جمعة سحيم.'
-          : 'Bonjour, je souhaite me renseigner sur l’inscription à l’OSN Jemaat Shaim.'
-      ),
-      icon: WhatsAppIcon,
-    },
-    {
-      id: 'phone',
-      label: 'Phone',
-      href: `tel:${settings.phone.replace(/\s+/g, '')}`,
-      icon: PhoneIcon,
-    },
-    {
-      id: 'facebook',
-      label: 'Facebook',
-      href: settings.facebookUrl || 'https://facebook.com',
-      icon: FacebookIcon,
-    },
+  const portalLaunchers: {
+    id: PageView;
+    sectionId: string;
+    title: string;
+    icon: typeof SolidUsersIcon;
+  }[] = [
+    { id: 'video', sectionId: 'activities-video-section', title: t.portalVideoTitle, icon: SolidFilmIcon },
+    { id: 'organization', sectionId: 'organization-members-section', title: t.portalOrgTitle, icon: SolidUsersIcon },
+    { id: 'activities', sectionId: 'our-activities-section', title: t.portalActTitle, icon: SolidCalendarEventsIcon },
+    { id: 'partners', sectionId: 'partners-section', title: t.portalPartnersTitle, icon: SolidAwardIcon },
   ];
+
+  const handleLauncherClick = (sectionId: string, fallbackView: PageView) => {
+    if (onJumpToSection) {
+      onJumpToSection(sectionId, fallbackView);
+    } else {
+      onNavigate(fallbackView);
+    }
+  };
+
+  const DirectionalArrow = isRtl ? ArrowLeftIcon : ArrowRightIcon;
 
   return (
     <section
       ref={sectionRef}
-      className="relative overflow-hidden bg-[#F3F6FA]"
+      id="hero-cover-section"
+      aria-label={t.brandTitle}
+      className="scout-cover-page relative flex flex-col overflow-hidden"
     >
-      {/* Full-bleed scout photograph with calm Ken Burns & scroll parallax */}
-      <div className="absolute inset-0 overflow-hidden scout-hero-parallax-bg">
-        <img
-          src={heroImageUrl || DEFAULT_SITE_IMAGES.heroImageUrl}
-          alt={t.brandTitle}
-          referrerPolicy="no-referrer"
-          loading="eager"
-          decoding="async"
-          fetchPriority="high"
-          onError={(e) => {
-            if (e.currentTarget.src !== window.location.origin + DEFAULT_SITE_IMAGES.heroImageUrl) {
-              e.currentTarget.src = DEFAULT_SITE_IMAGES.heroImageUrl;
-            }
-          }}
-          className="w-full h-full object-cover object-center opacity-85 scout-hero-bg-float"
-        />
-        <div className="scout-hero-overlay" />
-        <div className="absolute inset-0 zellij-pattern opacity-[0.03] pointer-events-none" />
+      {/* Rich Ambient Glass Light Orbs Behind the Full-Page Frosted Glass Surface */}
+      <div
+        aria-hidden="true"
+        className="scout-hero-parallax-bg absolute inset-0 overflow-hidden select-none pointer-events-none"
+      >
+        <div className="scout-glass-orb-blue absolute -top-24 start-[4%] w-[520px] h-[520px] rounded-full" />
+        <div className="scout-glass-orb-peach absolute top-[18%] end-[2%] w-[460px] h-[460px] rounded-full" />
+        <div className="scout-glass-orb-blue absolute bottom-[4%] start-[22%] w-[440px] h-[440px] rounded-full opacity-85" />
+        <div className="scout-glass-orb-peach absolute bottom-[12%] end-[28%] w-[320px] h-[320px] rounded-full opacity-75" />
       </div>
 
-      {/* Subtle breathing corner geometric accents at page edges */}
-      <div className="scout-edge-accent scout-edge-accent-top" aria-hidden="true" />
-      <div className="scout-edge-accent scout-edge-accent-bottom" aria-hidden="true" />
-
-      <div className="relative z-10 max-w-5xl mx-auto px-6 pt-7 pb-16 sm:pb-20 flex flex-col items-center text-center scout-hero-parallax-content">
-        {/* Official Moroccan Scout Emblem with dignified counter-rotating compass halo */}
-        <div className="mb-4 scout-enter-scale" style={{ animationDelay: '40ms' }}>
-          <div className="relative w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center mx-auto">
-            <svg
+      {/* Full-Page Edge-to-Edge Frosted Glass Surface Covering the Entire Front Interface */}
+      <div className="scout-hero-glass-panel relative z-10 flex-1 w-full flex flex-col justify-between overflow-hidden">
+        {/* Centered Cover Content Floating Inside the Full-Page Frosted Glass Layer */}
+        <div className="scout-hero-parallax-content relative z-10 flex-1 w-full max-w-5xl mx-auto flex flex-col items-center justify-center text-center px-6 pt-24 pb-6">
+          {/* Large Prominent Uncropped 13th Anniversary Emblem Centerpiece with soft animated halo */}
+          <div
+            className="relative mb-6 scout-enter-scale flex items-center justify-center"
+            style={{ animationDelay: '40ms' }}
+          >
+            <div
               aria-hidden="true"
-              viewBox="0 0 120 120"
-              className="absolute inset-0 w-full h-full pointer-events-none scout-emblem-orbit"
-            >
-              <circle
-                cx="60"
-                cy="60"
-                r="55"
-                fill="none"
-                stroke="rgba(7, 59, 112, 0.24)"
-                strokeWidth="1.2"
-                strokeDasharray="10 14 3 14"
-              />
-            </svg>
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 120 120"
-              className="absolute inset-0 w-full h-full pointer-events-none scout-emblem-orbit-rev"
-            >
-              <circle
-                cx="60"
-                cy="60"
-                r="50"
-                fill="none"
-                stroke="rgba(244, 119, 33, 0.34)"
-                strokeWidth="1.1"
-                strokeDasharray="24 42"
-                strokeLinecap="round"
-              />
-            </svg>
-            <div className="scout-logo-shine w-30 h-30 sm:w-34 sm:h-34 rounded-full bg-white p-1.5 shadow-[0_14px_34px_rgba(7,59,112,0.2)] border-[3px] border-[#F47721]/70 transition-transform duration-500 hover:scale-105">
+              className="scout-emblem-halo absolute -inset-6 rounded-full pointer-events-none"
+            />
+            <div className="scout-emblem-float relative w-[235px] h-[235px] sm:w-[260px] sm:h-[260px] lg:w-[285px] lg:h-[285px] rounded-full bg-white/95 p-2 shadow-[0_22px_54px_rgba(7,59,112,0.16),inset_0_1px_0_rgba(255,255,255,1)] border-[3px] border-white transition-transform duration-500 hover:scale-[1.035]">
               <img
-                src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
-                alt={t.brandTitle}
-                width={136}
-                height={136}
+                src={ANNIVERSARY_EMBLEM_SRC}
+                alt={
+                  lang === 'ar'
+                    ? 'شعار الذكرى 13 لمنظمة الكشاف الوطني مندوبية جمعة سحيم 2013 - 2026'
+                    : 'Emblème du 13e anniversaire de l’OSN Délégation Jemaat Shaim 2013 - 2026'
+                }
+                width={285}
+                height={285}
                 referrerPolicy="no-referrer"
                 loading="eager"
                 fetchPriority="high"
+                decoding="async"
+                className="w-full h-full rounded-full object-contain select-none"
+              />
+            </div>
+            {/* Official OSN Seal tucked proudly on the side rim */}
+            <div className="absolute -bottom-1 -end-3 w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-full bg-white p-1 border-2 border-white shadow-[0_10px_24px_rgba(7,59,112,0.18)]">
+              <img
+                src={OFFICIAL_LOGO_SRC}
+                alt={t.brandTitle}
+                width={74}
+                height={74}
+                referrerPolicy="no-referrer"
+                loading="eager"
                 decoding="async"
                 className="w-full h-full rounded-full object-cover"
               />
             </div>
           </div>
-        </div>
 
-        {/* Kicker */}
-        <p className="scout-hero-kicker mb-1.5 scout-enter-up" style={{ animationDelay: '110ms' }}>
-          {t.heroKicker} {stats.seasonYear}
-        </p>
-
-        {/* Main Hero Title with editorial line-by-line mask reveal */}
-        <h1 className="scout-hero-title mb-2 max-w-4xl">
-          <span className="scout-hero-line-mask">
-            <span
-              className="scout-hero-line-inner text-[#073B70]"
-              style={{ animationDelay: '170ms' }}
-            >
-              {t.heroTitleLead}
+          {/* Light Frosted Glass Kicker Pill */}
+          <div
+            className="scout-cover-pill inline-flex items-center gap-2 rounded-full px-4.5 py-1.5 mb-4 text-[13px] font-bold text-[#073B70] scout-enter-up"
+            style={{ animationDelay: '100ms' }}
+          >
+            <span className="w-2 h-2 rounded-full bg-[#F47721] shrink-0" aria-hidden="true" />
+            <span>
+              {lang === 'ar'
+                ? `التسجيل مفتوح الآن • الموسم الكشفي ${stats.seasonYear}`
+                : `Inscriptions ouvertes • Saison scoute ${stats.seasonYear}`}
             </span>
-          </span>{' '}
-          <span className="scout-hero-line-mask">
-            <span
-              className="scout-hero-line-inner text-[#F47721]"
-              style={{ animationDelay: '270ms' }}
-            >
-              {t.heroTitleAccent}
-            </span>
-          </span>
-        </h1>
+          </div>
 
-        {/* Subtitle */}
-        <p className="scout-hero-subtitle mb-3 max-w-3xl scout-enter-up" style={{ animationDelay: '320ms' }}>
-          {t.heroSubtitle}
-        </p>
-
-        {/* Compact Contact & Social Bar */}
-        <div
-          className="inline-flex items-center justify-center gap-2.5 px-4 py-1.5 rounded-full bg-white/95 border border-[var(--scout-border-subtle)] shadow-[var(--shadow-xs)] mb-4 scout-enter-up"
-          style={{ animationDelay: '380ms' }}
-        >
-          <span className="font-[var(--font-display)] text-[0.82rem] font-bold text-[#C4550B] whitespace-nowrap">
-            {t.contactUsLabel}
-          </span>
-          <div className="flex items-center gap-1.5">
-            {socialLinks.map(({ id, label, href, icon: Icon }) => (
-              <a
-                key={id}
-                href={href}
-                target={href.startsWith('http') ? '_blank' : undefined}
-                rel={href.startsWith('http') ? 'noreferrer' : undefined}
-                aria-label={label}
-                className="w-7.5 h-7.5 rounded-md bg-[#073B70] text-white flex items-center justify-center hover:bg-[#F47721] hover:-translate-y-0.5 hover:scale-105 active:scale-95 transition-all duration-200"
+          {/* Clean 3-Line Centered Display Title in simple Royal Blue & Scout Orange */}
+          <h1 className="font-[var(--font-display)] font-extrabold tracking-tight text-[42px] lg:text-[52px] leading-[1.16] mb-3 max-w-4xl drop-shadow-[0_1px_12px_rgba(255,255,255,0.92)]">
+            <span className="scout-hero-line-mask block">
+              <span
+                className="scout-hero-line-inner text-[#073B70]"
+                style={{ animationDelay: '150ms' }}
               >
-                <Icon className="w-3.5 h-3.5" />
-              </a>
-            ))}
+                {t.brandTitle}
+              </span>
+            </span>
+            <span className="scout-hero-line-mask block">
+              <span
+                className="scout-hero-line-inner text-[#1E4F87]"
+                style={{ animationDelay: '220ms' }}
+              >
+                {t.brandSubtitle}
+              </span>
+            </span>
+            <span className="scout-hero-line-mask block">
+              <span
+                className="scout-hero-line-inner text-[#E06512]"
+                style={{ animationDelay: '290ms' }}
+              >
+                {lang === 'ar' ? '13 سنة من العطاء' : '13 ans d’engagement'}
+              </span>
+            </span>
+          </h1>
+
+          {/* Clean Centered Lead Paragraph */}
+          <p
+            className="text-[15.5px] lg:text-[16.5px] leading-[1.7] text-[#243B53] font-semibold max-w-2xl mb-6 drop-shadow-[0_1px_8px_rgba(255,255,255,0.95)] scout-enter-up"
+            style={{ animationDelay: '340ms' }}
+          >
+            {t.coverDesc}
+          </p>
+
+          {/* Side-by-Side Rounded Pill CTAs */}
+          <div
+            className="flex items-center justify-center gap-3.5 mb-8 scout-enter-up"
+            style={{ animationDelay: '390ms' }}
+          >
+            <button
+              type="button"
+              onClick={() => (onScrollToForm ? onScrollToForm() : onNavigate('register'))}
+              className="group inline-flex items-center gap-2 rounded-full bg-[#F47721] hover:bg-[#E06512] text-white font-[var(--font-display)] font-extrabold text-[15px] px-7.5 py-3.5 shadow-[0_10px_24px_rgba(244,119,33,0.3)] hover:-translate-y-0.5 transition-all duration-200 cursor-pointer"
+            >
+              <SolidUserPlusIcon className="w-4.5 h-4.5 shrink-0" />
+              <span>{lang === 'ar' ? 'سجّل الآن' : 'S’inscrire'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('track')}
+              className="group inline-flex items-center gap-2 rounded-full bg-white/88 hover:bg-white backdrop-blur-md border border-[#073B70]/22 text-[#073B70] font-[var(--font-display)] font-bold text-[15px] px-7 py-3.5 shadow-[0_6px_18px_rgba(7,59,112,0.08)] hover:-translate-y-0.5 hover:border-[#F47721] transition-all duration-200 cursor-pointer"
+            >
+              <SolidSearchBadgeIcon className="w-4.5 h-4.5 shrink-0 text-[#073B70]" />
+              <span>{t.ctaTrack}</span>
+            </button>
+          </div>
+
+          {/* Frosted Glass "أرقام تتحدث عن نفسها" Showcase — One Coordinated Elegant Animation */}
+          <div
+            className="scout-hero-glass-metrics w-full max-w-3xl px-4 sm:px-6 pt-4 pb-5 scout-stat-enter"
+            style={{ animationDelay: '380ms' }}
+            aria-label={lang === 'ar' ? 'أرقام تتحدث عن نفسها' : 'Des chiffres qui parlent d’eux-mêmes'}
+          >
+            <div className="flex items-center justify-center gap-3 mb-3.5">
+              <span className="h-px w-10 bg-[#073B70]/22" aria-hidden="true" />
+              <span className="font-[var(--font-display)] text-[12.5px] font-extrabold text-[#C4550B]">
+                {lang === 'ar' ? 'أرقام تتحدث عن نفسها' : 'Des chiffres qui parlent'}
+              </span>
+              <span className="h-px w-10 bg-[#073B70]/22" aria-hidden="true" />
+            </div>
+
+            <div className="grid grid-cols-4 items-center">
+              {metrics.map((metric, idx) => (
+                <div
+                  key={metric.id}
+                  className={`scout-stat-enter flex flex-col items-center text-center px-2 sm:px-3 ${
+                    idx > 0 ? 'border-s border-[#073B70]/12' : ''
+                  }`}
+                  style={{ animationDelay: `${460 + idx * 120}ms` }}
+                >
+                  <span className="font-[var(--font-display)] text-[32px] sm:text-[38px] lg:text-[42px] font-extrabold leading-none text-[#073B70] tabular-nums tracking-tight">
+                    <AnimatedCounter
+                      target={metric.value}
+                      suffix={metric.suffix}
+                      durationMs={1550}
+                      delayMs={460 + idx * 120}
+                      autoStart={true}
+                      testId={metric.testId}
+                    />
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`scout-stat-bar h-[2.5px] w-8 rounded-full mt-2 mb-1.5 ${
+                      idx % 2 === 0 ? 'bg-[#F47721]' : 'bg-[#073B70]/60'
+                    }`}
+                    style={{ animationDelay: `${620 + idx * 120}ms` }}
+                  />
+                  <span className="text-[12.5px] sm:text-[13px] font-bold text-[#334155] whitespace-nowrap">
+                    {metric.label}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Hero Description */}
-        <p className="scout-hero-desc max-w-xl mb-5 px-1 scout-enter-up" style={{ animationDelay: '430ms' }}>
-          {t.heroDescription}
-        </p>
-
-        {/* Desktop Side-by-Side CTAs */}
-        <div
-          className="flex flex-row items-center justify-center gap-3 mb-7 scout-enter-up"
-          style={{ animationDelay: '480ms' }}
-        >
-          <button
-            type="button"
-            onClick={() => (onScrollToForm ? onScrollToForm() : onNavigate('register'))}
-            className="group scout-btn scout-btn-primary min-w-[205px] px-5 text-[13px] leading-tight"
+        {/* Subtle Bottom Light Glass Pills Smoothly Scrolling to Each Section Below */}
+        <div className="relative z-10 pb-5 px-6 flex flex-col items-center gap-3">
+          <div
+            className="flex flex-wrap items-center justify-center gap-2.5 scout-enter-up"
+            style={{ animationDelay: '500ms' }}
+            role="navigation"
+            aria-label={lang === 'ar' ? 'أقسام المنصة' : 'Sections du portail'}
           >
-            <SolidUserPlusIcon className="w-4.5 h-4.5 shrink-0" />
-            <span className="whitespace-nowrap">{t.ctaRegister}</span>
-            {isRtl ? (
-              <ArrowLeftIcon className="w-3.5 h-3.5 shrink-0 scout-arrow-nudge" />
-            ) : (
-              <ArrowRightIcon className="w-3.5 h-3.5 shrink-0 scout-arrow-nudge" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('track')}
-            className="group scout-btn scout-btn-outline min-w-[165px] px-5 text-[13px] leading-tight"
-          >
-            <SolidSearchBadgeIcon className="w-4 h-4 text-[#475569] shrink-0 transition-transform duration-300 group-hover:scale-110" />
-            <span className="whitespace-nowrap">{t.ctaTrack}</span>
-          </button>
-        </div>
-
-        {/* 4 Circular Stat Badges: Always 4 equal desktop columns */}
-        <div
-          className="scout-stats-grid"
-          aria-label={lang === 'ar' ? 'إحصائيات المندوبية' : 'Statistiques de la délégation'}
-        >
-          {statCards.map((card, index) => {
-            const Icon = card.icon;
-            const isOrange = card.id === 'members' || card.id === 'camps';
-            const ringClass = isOrange ? 'scout-stat-card-orange' : 'scout-stat-card-navy';
-            return (
-              <div
-                key={card.id}
-                onMouseMove={handleStatPointerMove}
-                className={`scout-stat-card ${ringClass} scout-enter-scale`}
-                style={{ animationDelay: `${540 + index * 95}ms` }}
-              >
-                <div
-                  className={`scout-stat-icon w-10.5 h-10.5 rounded-full flex items-center justify-center mb-1.5 shrink-0 ${card.iconBg}`}
+            {portalLaunchers.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleLauncherClick(item.sectionId, item.id)}
+                  className="group scout-cover-dock-pill inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[13.5px] font-bold text-[#073B70] cursor-pointer"
                 >
-                  <Icon className="w-5.5 h-5.5" />
-                </div>
-                <div className={`scout-stat-value mb-0.5 ${card.accent}`}>
-                  <AnimatedCounter
-                    target={card.value}
-                    suffix={card.suffix}
-                    durationMs={1500}
-                    autoStart={true}
-                    testId={card.testId}
-                  />
-                </div>
-                <h2 className="scout-stat-label px-2 leading-tight">{card.label}</h2>
-                <p className="scout-stat-sub mt-0.5 px-3 font-medium leading-tight">{card.sub}</p>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+                  <Icon className="w-4 h-4 text-[#F47721] shrink-0 transition-transform duration-200 group-hover:scale-110" />
+                  <span>{item.title}</span>
+                  <DirectionalArrow className="w-3.5 h-3.5 text-[#073B70]/60 group-hover:text-[#F47721] scout-arrow-nudge" />
+                </button>
+              );
+            })}
+          </div>
 
-      {/* Prominent curved wave dividing line right UNDER the 4 stat cards */}
-      <div
-        aria-hidden="true"
-        data-testid="hero-stats-divider"
-        className="absolute bottom-[-1px] inset-x-0 z-20 w-full h-12 sm:h-15 md:h-17 pointer-events-none select-none overflow-hidden"
-      >
-        <svg
-          viewBox="0 0 1440 72"
-          preserveAspectRatio="none"
-          className="w-full h-full block"
-        >
-          <defs>
-            <linearGradient id="heroBottomCurveStroke" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#073B70" />
-              <stop offset="22%" stopColor="#F47721" />
-              <stop offset="50%" stopColor="#F47721" />
-              <stop offset="78%" stopColor="#F47721" />
-              <stop offset="100%" stopColor="#073B70" />
-            </linearGradient>
-          </defs>
-          {/* Seamless wave surface matching the top of the news section */}
-          <path
-            d="M0,58 Q720,4 1440,58 L1440,74 L0,74 Z"
-            fill="#FCFDFF"
-          />
-          {/* Subtle upper whisper line drawn smoothly */}
-          <path
-            d="M0,50 Q720,-4 1440,50"
-            fill="none"
-            pathLength={1}
-            stroke="rgba(7, 59, 112, 0.16)"
-            strokeWidth="1.25"
-            vectorEffect="non-scaling-stroke"
-            className="scout-curve-draw-soft"
-          />
-          {/* Prominent crisp curved line directly under the cards */}
-          <path
-            d="M0,58 Q720,4 1440,58"
-            fill="none"
-            pathLength={1}
-            stroke="url(#heroBottomCurveStroke)"
-            strokeWidth="3.5"
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-            className="scout-curve-draw"
-          />
-          {/* Animated subtle glowing highlight gliding along the curve */}
-          <path
-            d="M0,58 Q720,4 1440,58"
-            fill="none"
-            pathLength={1}
-            stroke="rgba(255, 255, 255, 0.84)"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-            className="scout-curve-shimmer"
-          />
-        </svg>
+          <button
+            type="button"
+            onClick={() => handleLauncherClick('activities-video-section', 'video')}
+            aria-label={lang === 'ar' ? 'استكشف أقسام المنصة' : 'Découvrir les sections'}
+            className="scout-scroll-cue inline-flex flex-col items-center gap-0.5 text-[11.5px] font-bold text-[#073B70]/80 hover:text-[#F47721] transition-colors cursor-pointer"
+          >
+            <span>{lang === 'ar' ? 'تصفّح أقسام المنصة' : 'Explorer les sections'}</span>
+            <ChevronDownIcon className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </section>
   );

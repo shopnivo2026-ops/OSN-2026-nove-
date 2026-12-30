@@ -1,5 +1,6 @@
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { Language } from '../types/scout';
+import { AlertTriangleIcon } from './ScoutIcons';
 
 export function OfflineIndicator({ lang }: { lang: Language }) {
   const isOnline = useOnlineStatus();
@@ -8,14 +9,16 @@ export function OfflineIndicator({ lang }: { lang: Language }) {
   return (
     <div
       role="status"
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[120] bg-amber-950 text-amber-50 border border-amber-700 px-4 py-2 rounded-full shadow-lg text-[12.5px] font-bold flex items-center gap-2 whitespace-nowrap"
+      aria-live="polite"
+      className="no-print fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[120] bg-amber-950 text-amber-50 border border-amber-700 px-4 py-2 rounded-lg shadow-lg text-[12.5px] font-bold flex items-center gap-2 whitespace-nowrap"
     >
-      <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" aria-hidden="true" />
+      <AlertTriangleIcon className="w-4 h-4 text-amber-400 shrink-0" />
       <span>
         {lang === 'ar'
-          ? 'أنت غير متصل بالإنترنت حالياً — ستُحفظ التعديلات عند عودة الاتصال.'
+          ? 'أنت غير متصل بالإنترنت — ستُحفظ التعديلات عند عودة الاتصال.'
           : 'Hors connexion — les modifications reprendront dès le retour du réseau.'}
       </span>
     </div>
   );
 }
+

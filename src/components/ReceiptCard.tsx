@@ -207,7 +207,7 @@ export function ReceiptCard({
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-12 h-12 rounded-full bg-white p-0.5 border border-white/80 shrink-0 shadow-xs">
               <img
-                src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
+                src="/assets/aistudio/emblem_osn_opt.webp"
                 alt={isAr ? 'شعار منظمة الكشاف الوطني' : 'Emblème OSN'}
                 width={48}
                 height={48}

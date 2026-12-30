@@ -779,7 +779,7 @@ export function AdminRosterTable({
           <div className="border-b-2 border-[#F47721] pb-4 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <img
-                src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
+                src="/assets/aistudio/emblem_osn_opt.webp"
                 alt="OSN"
                 className="w-12 h-12 object-contain shrink-0"
               />

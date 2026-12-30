@@ -848,7 +848,7 @@ export function MemberPortal({
           {/* Official Organization Logo + Name (Start) */}
           <div className="flex items-center gap-2 min-w-0">
             <img
-              src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
+              src="/assets/aistudio/emblem_osn_opt.webp"
               alt={isAr ? 'منظمة الكشاف الوطني' : 'OSN'}
               width={42}
               height={42}
@@ -933,7 +933,7 @@ export function MemberPortal({
                   />
                 ) : (
                   <img
-                    src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
+                    src="/assets/aistudio/emblem_osn_opt.webp"
                     alt={isAr ? 'شعار منظمة الكشاف الوطني' : 'Logo OSN'}
                     className="w-11 h-11 sm:w-14 sm:h-14 rounded-full object-cover"
                   />
@@ -1180,7 +1180,7 @@ export function MemberPortal({
                         <img src={form.photoDataUrl} alt="" className="w-full h-full object-cover object-top" />
                       ) : (
                         <img
-                          src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
+                          src="/assets/aistudio/emblem_osn_opt.webp"
                           alt=""
                           className="w-8 h-8 rounded-full object-cover"
                         />

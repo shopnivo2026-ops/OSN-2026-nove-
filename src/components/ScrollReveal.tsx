@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-type RevealVariant = 'up' | 'scale' | 'fade' | 'clip' | 'start' | 'end';
+type RevealVariant = 'up' | 'rise' | 'scale' | 'fade' | 'clip' | 'start' | 'end';
 
 interface ScrollRevealProps {
   children: ReactNode;
@@ -27,13 +27,6 @@ export function ScrollReveal({
     const el = ref.current;
     if (!el || isVisible) return;
 
-    // Immediately show elements already inside or near the viewport on mount
-    const rect = el.getBoundingClientRect();
-    if (rect.top < window.innerHeight * 1.12 && rect.bottom > -80) {
-      const raf = window.requestAnimationFrame(() => setIsVisible(true));
-      return () => window.cancelAnimationFrame(raf);
-    }
-
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -44,31 +37,22 @@ export function ScrollReveal({
         }
       },
       {
-        threshold: 0.06,
-        rootMargin: '0px 0px -28px 0px',
+        threshold: 0.02,
+        rootMargin: '80px 0px -12px 0px',
       }
     );
 
     observer.observe(el);
 
-    // Safety fallback so nothing can ever stay invisible if observer skips a tall node
-    const safetyTimer = window.setTimeout(() => {
-      const current = ref.current;
-      if (!current) return;
-      const box = current.getBoundingClientRect();
-      if (box.top < window.innerHeight * 1.4) {
-        setIsVisible(true);
-      }
-    }, 950);
-
     return () => {
       observer.disconnect();
-      window.clearTimeout(safetyTimer);
     };
   }, [isVisible]);
 
   const variantClass =
-    variant === 'scale'
+    variant === 'rise'
+      ? 'scout-reveal-rise'
+      : variant === 'scale'
       ? 'scout-reveal-scale'
       : variant === 'fade'
       ? 'scout-reveal-fade'

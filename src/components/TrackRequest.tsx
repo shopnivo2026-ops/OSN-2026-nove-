@@ -7,6 +7,7 @@ import { isValidTrackingCode, normalizeTrackingCode } from '../utils/validation'
 import { ReceiptCard } from './ReceiptCard';
 import {
   CloseIcon,
+  CopyIcon,
   SearchIcon,
   SolidSearchBadgeIcon,
   SpinnerIcon,
@@ -79,6 +80,28 @@ export function TrackRequest({ lang, initialCode = '' }: TrackRequestProps) {
     performLookup(codeInput, true);
   };
 
+  const handlePasteCode = async () => {
+    try {
+      const text = await navigator.clipboard?.readText();
+      if (!text) return;
+      const cleaned = normalizeTrackingCode(text);
+      setCodeInput(cleaned);
+      setError(null);
+      if (isValidTrackingCode(cleaned)) {
+        void performLookup(cleaned, true);
+      }
+    } catch {
+      // Clipboard read may be blocked by browser permission; leave input ready for manual paste
+    }
+  };
+
+  const statusTextFor = (status: TrackingStatusRecord['status']) =>
+    status === 'approved'
+      ? t.statusApproved
+      : status === 'rejected'
+      ? t.statusRejected
+      : t.statusPending;
+
   const memberFullName = result
     ? resolveMemberFullName(result, isAr ? 'منخرط كشفي' : 'Membre scout')
     : '';
@@ -136,11 +159,21 @@ export function TrackRequest({ lang, initialCode = '' }: TrackRequestProps) {
                       setCodeInput(e.target.value);
                       if (error) setError(null);
                     }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData('text');
+                      if (pasted) {
+                        e.preventDefault();
+                        setCodeInput(normalizeTrackingCode(pasted));
+                        if (error) setError(null);
+                      }
+                    }}
                     placeholder="OSN-JS-2026-AB12CD"
                     aria-label={t.trackTitle}
-                    className="scout-input pe-10 font-[var(--font-mono)] font-semibold tracking-wide"
+                    className={`scout-input font-[var(--font-mono)] font-semibold tracking-wide ${
+                      codeInput ? 'pe-10' : 'pe-20'
+                    }`}
                   />
-                  {codeInput && (
+                  {codeInput ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -153,6 +186,19 @@ export function TrackRequest({ lang, initialCode = '' }: TrackRequestProps) {
                     >
                       <CloseIcon className="w-4 h-4" />
                     </button>
+                  ) : (
+                    typeof navigator !== 'undefined' &&
+                    typeof navigator.clipboard?.readText === 'function' && (
+                      <button
+                        type="button"
+                        onClick={handlePasteCode}
+                        aria-label={isAr ? 'لصق رمز التتبع' : 'Coller le code'}
+                        className="absolute top-1/2 -translate-y-1/2 end-1.5 h-8 px-2.5 inline-flex items-center gap-1 rounded-md bg-[#F0F6FC] hover:bg-[#DCEAF8] border border-[#C5D9EE] text-[#073B70] text-[11.5px] font-bold transition-colors cursor-pointer"
+                      >
+                        <CopyIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'لصق' : 'Coller'}</span>
+                      </button>
+                    )
                   )}
                 </div>
 
@@ -215,6 +261,22 @@ export function TrackRequest({ lang, initialCode = '' }: TrackRequestProps) {
                           }`}
                         >
                           {item.trackingCode}
+                        </span>
+                        <span aria-hidden="true" className={isSelected ? 'text-white/40' : 'text-slate-300'}>
+                          ·
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            isSelected
+                              ? 'text-blue-100'
+                              : item.status === 'approved'
+                              ? 'text-emerald-700'
+                              : item.status === 'rejected'
+                              ? 'text-red-700'
+                              : 'text-amber-800'
+                          }`}
+                        >
+                          {statusTextFor(item.status)}
                         </span>
                       </button>
                     );

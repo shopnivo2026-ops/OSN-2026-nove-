@@ -253,12 +253,12 @@ export function Footer({
 
         <footer className="scout-footer">
           <div className="scout-container max-w-6xl flex flex-col gap-3.5">
-            {/* Primary Official Footer Bar: Cohesive Scout Identity + "الآراء / آراؤكم" & "تواصل معنا" Only */}
+            {/* Primary Official Glass Footer Bar */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0 text-center sm:text-start">
-                <div className="w-11 h-11 rounded-full bg-white p-0.5 border border-white/80 flex items-center justify-center shrink-0 shadow-xs">
+                <div className="w-11 h-11 rounded-full bg-white/90 p-0.5 border border-[#D8E3EF] flex items-center justify-center shrink-0 shadow-xs">
                   <img
-                    src="/assets/aistudio/Meta_AI_scout_icon_1024x1024_20261221_193957_2ea74ca8.png"
+                    src="/assets/aistudio/emblem_osn_opt.webp"
                     alt={t.brandTitle}
                     width={44}
                     height={44}
@@ -269,10 +269,10 @@ export function Footer({
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="font-[var(--font-display)] font-extrabold text-[14px] text-white leading-tight truncate">
+                  <p className="font-[var(--font-display)] font-extrabold text-[14px] text-[#073B70] leading-tight truncate">
                     {t.brandTitle} — {t.brandSubtitle}
                   </p>
-                  <p className="text-[11.5px] text-blue-100/85 mt-0.5 truncate">
+                  <p className="text-[11.5px] text-[#475569] mt-0.5 truncate">
                     {isAr ? HEADQUARTERS_LOCATION.ar : HEADQUARTERS_LOCATION.fr}
                   </p>
                 </div>
@@ -287,12 +287,12 @@ export function Footer({
                       setOpinionFeedback(null);
                       setOpenModal('opinions');
                     }}
-                    className="min-h-[38px] px-4 rounded-md bg-white/10 hover:bg-[#F47721] border border-white/25 hover:border-[#F47721] text-white inline-flex items-center gap-2 text-[13px] font-bold transition-colors whitespace-nowrap cursor-pointer"
+                    className="group min-h-[38px] px-4 rounded-full bg-white/75 hover:bg-[#F47721] border border-[#073B70]/15 hover:border-[#F47721] text-[#073B70] hover:text-white inline-flex items-center gap-2 text-[13px] font-bold transition-colors whitespace-nowrap cursor-pointer shadow-xs"
                   >
                     <MessageQuoteIcon className="w-4 h-4 shrink-0 text-[#F47721] group-hover:text-white" />
                     <span>{isAr ? 'آراؤكم' : 'Votre avis'}</span>
                     {opinionsSummary.totalCount > 0 && (
-                      <span className="rounded bg-white/15 px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums">
+                      <span className="rounded-full bg-[#EDF3FA] group-hover:bg-white/20 px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums">
                         {opinionsSummary.totalCount}
                       </span>
                     )}
@@ -303,7 +303,7 @@ export function Footer({
                   type="button"
                   data-testid="footer-contact-btn"
                   onClick={() => setOpenModal('contact')}
-                  className="min-h-[38px] px-4 rounded-md bg-[#F47721] hover:bg-[#D96212] border border-[#F47721] text-white inline-flex items-center gap-2 text-[13px] font-bold transition-colors whitespace-nowrap cursor-pointer shadow-xs"
+                  className="min-h-[38px] px-4 rounded-full bg-[#F47721] hover:bg-[#D96212] border border-[#F47721] text-white inline-flex items-center gap-2 text-[13px] font-bold transition-colors whitespace-nowrap cursor-pointer shadow-xs"
                 >
                   <PhoneIcon className="w-4 h-4 shrink-0" />
                   <span>{isAr ? 'تواصل معنا' : 'Contactez-nous'}</span>
@@ -314,7 +314,7 @@ export function Footer({
             </div>
 
             {/* Clean Divider + Copyright & Social Links */}
-            <div className="border-t border-white/15 pt-3 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-[11.5px] text-white/80">
+            <div className="border-t border-[#073B70]/10 pt-3 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-[11.5px] text-[#475569]">
               <p className="text-center sm:text-start font-medium leading-tight">
                 {t.footerCopyright}
               </p>
@@ -324,7 +324,7 @@ export function Footer({
                   target="_blank"
                   rel="noreferrer"
                   aria-label="Facebook"
-                  className="w-7.5 h-7.5 rounded-md bg-white/10 hover:bg-[#F47721] hover:-translate-y-0.5 hover:scale-105 text-white flex items-center justify-center transition-all duration-200"
+                  className="w-7.5 h-7.5 rounded-full bg-white/75 border border-[#073B70]/14 hover:bg-[#F47721] hover:border-[#F47721] hover:-translate-y-0.5 hover:scale-105 text-[#073B70] hover:text-white flex items-center justify-center transition-all duration-200"
                 >
                   <FacebookIcon className="w-3.5 h-3.5" />
                 </a>
@@ -333,7 +333,7 @@ export function Footer({
                   target="_blank"
                   rel="noreferrer"
                   aria-label="Instagram"
-                  className="w-7.5 h-7.5 rounded-md bg-white/10 hover:bg-[#F47721] hover:-translate-y-0.5 hover:scale-105 text-white flex items-center justify-center transition-all duration-200"
+                  className="w-7.5 h-7.5 rounded-full bg-white/75 border border-[#073B70]/14 hover:bg-[#F47721] hover:border-[#F47721] hover:-translate-y-0.5 hover:scale-105 text-[#073B70] hover:text-white flex items-center justify-center transition-all duration-200"
                 >
                   <InstagramIcon className="w-3.5 h-3.5" />
                 </a>
@@ -342,7 +342,7 @@ export function Footer({
                   target="_blank"
                   rel="noreferrer"
                   aria-label="WhatsApp"
-                  className="w-7.5 h-7.5 rounded-md bg-white/10 hover:bg-[#F47721] hover:-translate-y-0.5 hover:scale-105 text-white flex items-center justify-center transition-all duration-200"
+                  className="w-7.5 h-7.5 rounded-full bg-white/75 border border-[#073B70]/14 hover:bg-[#F47721] hover:border-[#F47721] hover:-translate-y-0.5 hover:scale-105 text-[#073B70] hover:text-white flex items-center justify-center transition-all duration-200"
                 >
                   <WhatsAppIcon className="w-3.5 h-3.5" />
                 </a>
