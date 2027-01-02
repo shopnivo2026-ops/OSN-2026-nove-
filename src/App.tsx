@@ -47,9 +47,6 @@ function lazyWithRetry<T extends ComponentType<any>>(
   });
 }
 
-const HeroVideoShowcase = lazyWithRetry(() =>
-  import('./components/HeroVideoShowcase').then((m) => ({ default: m.HeroVideoShowcase }))
-);
 const MembersSection = lazyWithRetry(() =>
   import('./components/MembersSection').then((m) => ({ default: m.MembersSection }))
 );
@@ -64,11 +61,13 @@ const OurActivitiesSection = lazyWithRetry(() =>
 const NewsProgramsSection = lazyWithRetry(() =>
   import('./components/NewsProgramsSection').then((m) => ({ default: m.NewsProgramsSection }))
 );
+const RegistrationVideoTutorial = lazyWithRetry(() =>
+  import('./components/RegistrationVideoTutorial').then((m) => ({
+    default: m.RegistrationVideoTutorial,
+  }))
+);
 const PartnersSection = lazyWithRetry(() =>
   import('./components/PartnersSection').then((m) => ({ default: m.PartnersSection }))
-);
-const HeadquartersSection = lazyWithRetry(() =>
-  import('./components/HeadquartersSection').then((m) => ({ default: m.HeadquartersSection }))
 );
 const Footer = lazyWithRetry(() =>
   import('./components/Footer').then((m) => ({ default: m.Footer }))
@@ -81,6 +80,9 @@ const TrackRequest = lazyWithRetry(() =>
 );
 const AdminDashboard = lazyWithRetry(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const MemberActivationView = lazyWithRetry(() =>
+  import('./components/MemberActivationView').then((m) => ({ default: m.MemberActivationView }))
 );
 
 function SectionPlaceholder({ id }: { id: string }) {
@@ -146,7 +148,6 @@ function SubPageBreadcrumbBar({
 const PUBLIC_SUB_VIEWS: ReadonlySet<PageView> = new Set([
   'organization',
   'activities',
-  'video',
   'partners',
   'register',
   'track',
@@ -178,6 +179,15 @@ function readCachedBootstrap(): CachedBootstrap | null {
 export default function App() {
   const initialCache = readCachedBootstrap();
   const [adminAppOnly, setAdminAppOnly] = useState<boolean>(() => detectAdminAppOnly());
+  const [activationParams, setActivationParams] = useState<{ user: string; token: string } | null>(
+    () => {
+      if (typeof window === 'undefined') return null;
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get('activate')?.trim();
+      const user = params.get('user')?.trim();
+      return token && user ? { user, token } : null;
+    }
+  );
   const [lang, setLang] = useState<Language>('ar');
   const [activeView, setActiveView] = useState<PageView>(() => (detectAdminAppOnly() ? 'admin' : 'home'));
   const [activeSection, setActiveSection] = useState<PageView>('home');
@@ -311,13 +321,12 @@ export default function App() {
   useEffect(() => {
     if (adminAppOnly || typeof window === 'undefined') return;
     const warmChunks = () => {
-      void import('./components/HeroVideoShowcase');
       void import('./components/MembersSection');
       void import('./components/NationalBranchesSection');
       void import('./components/OurActivitiesSection');
       void import('./components/NewsProgramsSection');
+      void import('./components/RegistrationVideoTutorial');
       void import('./components/PartnersSection');
-      void import('./components/HeadquartersSection');
       void import('./components/Footer');
     };
     const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
@@ -361,13 +370,12 @@ export default function App() {
 
     const sectionMap: { id: string; view: PageView }[] = [
       { id: 'hero-cover-section', view: 'home' },
-      { id: 'activities-video-section', view: 'video' },
       { id: 'organization-members-section', view: 'organization' },
       { id: 'national-branches-section', view: 'organization' },
       { id: 'our-activities-section', view: 'activities' },
       { id: 'news-programs-section', view: 'activities' },
+      { id: 'registration-tutorial-section', view: 'register' },
       { id: 'partners-section', view: 'partners' },
-      { id: 'headquarters-section', view: 'organization' },
     ];
 
     const observer = new IntersectionObserver(
@@ -503,6 +511,33 @@ export default function App() {
         />
 
         <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col outline-none">
+          {activationParams ? (
+            <div key="activate" className="scout-band-ivory min-h-[calc(100dvh-120px)] pt-20 scout-view-enter">
+              <Suspense fallback={<ViewLoadingFallback lang={lang} />}>
+                <MemberActivationView
+                  lang={lang}
+                  username={activationParams.user}
+                  token={activationParams.token}
+                  onActivatedToLogin={() => {
+                    setActivationParams(null);
+                    setActiveView('admin');
+                    if (typeof window !== 'undefined') {
+                      try {
+                        const url = new URL(window.location.href);
+                        url.searchParams.delete('activate');
+                        url.searchParams.delete('user');
+                        url.searchParams.set('view', 'admin');
+                        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+                      } catch {
+                        // Ignore history restrictions
+                      }
+                    }
+                  }}
+                />
+              </Suspense>
+            </div>
+          ) : (
+          <>
           {currentView === 'home' && (
             <div key="home" className="scout-view-enter flex-1 flex flex-col">
               <HeroSection
@@ -517,14 +552,6 @@ export default function App() {
 
               {/* All public sections flow beneath the Hero cover with lazy chunk splitting and scroll isolation */}
               <div className="scout-defer-section">
-                <Suspense fallback={<SectionPlaceholder id="activities-video-section" />}>
-                  <ScrollReveal variant="rise">
-                    <HeroVideoShowcase lang={lang} seasonYear={stats.seasonYear} />
-                  </ScrollReveal>
-                </Suspense>
-              </div>
-
-              <div className="scout-defer-section">
                 <Suspense fallback={<SectionPlaceholder id="organization-members-section" />}>
                   <ScrollReveal variant="rise">
                     <MembersSection lang={lang} />
@@ -535,7 +562,7 @@ export default function App() {
               <div className="scout-defer-section">
                 <Suspense fallback={<SectionPlaceholder id="national-branches-section" />}>
                   <ScrollReveal variant="clip">
-                    <NationalBranchesSection lang={lang} />
+                    <NationalBranchesSection lang={lang} stats={stats} />
                   </ScrollReveal>
                 </Suspense>
               </div>
@@ -562,17 +589,21 @@ export default function App() {
               </div>
 
               <div className="scout-defer-section">
-                <Suspense fallback={<SectionPlaceholder id="partners-section" />}>
-                  <ScrollReveal variant="scale">
-                    <PartnersSection lang={lang} />
+                <Suspense fallback={<SectionPlaceholder id="registration-tutorial-section" />}>
+                  <ScrollReveal variant="rise">
+                    <RegistrationVideoTutorial
+                      lang={lang}
+                      mode="section"
+                      onStartRegistration={() => handleNavigate('register')}
+                    />
                   </ScrollReveal>
                 </Suspense>
               </div>
 
               <div className="scout-defer-section">
-                <Suspense fallback={<SectionPlaceholder id="headquarters-section" />}>
-                  <ScrollReveal variant="rise">
-                    <HeadquartersSection lang={lang} />
+                <Suspense fallback={<SectionPlaceholder id="partners-section" />}>
+                  <ScrollReveal variant="scale">
+                    <PartnersSection lang={lang} />
                   </ScrollReveal>
                 </Suspense>
               </div>
@@ -587,9 +618,8 @@ export default function App() {
                 onBackHome={() => handleNavigate('home')}
               />
               <Suspense fallback={<ViewLoadingFallback lang={lang} />}>
-                <NationalBranchesSection lang={lang} />
+                <NationalBranchesSection lang={lang} stats={stats} />
                 <MembersSection lang={lang} />
-                <HeadquartersSection lang={lang} />
               </Suspense>
             </div>
           )}
@@ -609,19 +639,6 @@ export default function App() {
                   onNavigate={handleNavigate}
                 />
                 <OurActivitiesSection lang={lang} activities={portalActivities} />
-              </Suspense>
-            </div>
-          )}
-
-          {currentView === 'video' && (
-            <div key="video" className="scout-view-enter flex-1 flex flex-col scout-band-navy">
-              <SubPageBreadcrumbBar
-                lang={lang}
-                currentLabel={getTranslations(lang).portalVideoTitle}
-                onBackHome={() => handleNavigate('home')}
-              />
-              <Suspense fallback={<ViewLoadingFallback lang={lang} />}>
-                <HeroVideoShowcase lang={lang} seasonYear={stats.seasonYear} />
               </Suspense>
             </div>
           )}
@@ -689,6 +706,8 @@ export default function App() {
                 />
               </Suspense>
             </div>
+          )}
+          </>
           )}
         </main>
 

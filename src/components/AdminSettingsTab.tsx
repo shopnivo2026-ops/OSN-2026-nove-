@@ -8,25 +8,39 @@ import {
   fetchPublicOpinions,
   saveDelegationSettings,
   saveDelegationStats,
+  updateAdminAccount,
   type AdminAccountSummary,
 } from '../services/scoutService';
-import type {
-  DelegationSettings,
-  DelegationStats,
-  Language,
-  OpinionsSummary,
-  SiteImages,
+import {
+  SCOUT_BRANCHES,
+  SCOUT_TROOPS,
+  type DelegationSettings,
+  type DelegationStats,
+  type Language,
+  type OpinionsSummary,
+  type SiteImages,
+  type StaffRoleType,
 } from '../types/scout';
+import {
+  ROLE_LABELS,
+  STAFF_ROLES,
+  getRoleLabel,
+  getRolePermissions,
+  type StaffRole,
+} from '../utils/rbac';
 import { AdminMediaTab } from './AdminMediaTab';
 import { ScoutAlert } from './ScoutAlert';
 import {
   BarChartIcon,
+  CloseIcon,
   ImageFrameIcon,
   LockIcon,
+  PencilIcon,
   PhoneIcon,
   RotateCcwIcon,
   SaveIcon,
   SettingsIcon,
+  ShieldCheckIcon,
   SpinnerIcon,
   StarIcon,
   TrashIcon,
@@ -40,6 +54,7 @@ interface AdminSettingsTabProps {
   siteImages: SiteImages;
   opinionsSummary: OpinionsSummary;
   dbAdminUser: string | null;
+  adminRole?: StaffRole;
   onStatsUpdated: (next: DelegationStats) => void;
   onSettingsUpdated: (next: DelegationSettings) => void;
   onSiteImagesUpdated: (next: SiteImages) => void;
@@ -56,6 +71,7 @@ export function AdminSettingsTab({
   siteImages,
   opinionsSummary,
   dbAdminUser,
+  adminRole = 'general_director',
   onStatsUpdated,
   onSettingsUpdated,
   onSiteImagesUpdated,
@@ -63,7 +79,10 @@ export function AdminSettingsTab({
   onRequestResetData,
 }: AdminSettingsTabProps) {
   const isAr = lang === 'ar';
-  const [section, setSection] = useState<SettingsSectionId>('contact');
+  const permissions = getRolePermissions(adminRole);
+  const [section, setSection] = useState<SettingsSectionId>(
+    permissions.canManageSiteSettings ? 'contact' : 'security'
+  );
   const [draftStats, setDraftStats] = useState<DelegationStats>(stats);
   const [draftSettings, setDraftSettings] = useState<DelegationSettings>(settings);
   const [busy, setBusy] = useState(false);
@@ -79,6 +98,25 @@ export function AdminSettingsTab({
   const [newAdminUser, setNewAdminUser] = useState('');
   const [newAdminPass, setNewAdminPass] = useState('');
   const [newAdminConfirm, setNewAdminConfirm] = useState('');
+  const [newAdminRole, setNewAdminRole] = useState<StaffRoleType>('leader');
+  const [newAdminFullName, setNewAdminFullName] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminScopeBranch, setNewAdminScopeBranch] = useState(SCOUT_BRANCHES[0].ar);
+  const [newAdminScopeTroop, setNewAdminScopeTroop] = useState(SCOUT_TROOPS[0].ar);
+  const [editingStaffUser, setEditingStaffUser] = useState<string | null>(null);
+  const [editStaffDraft, setEditStaffDraft] = useState<{
+    role: StaffRoleType;
+    fullName: string;
+    email: string;
+    scopeBranch: string;
+    scopeTroop: string;
+  }>({
+    role: 'leader',
+    fullName: '',
+    email: '',
+    scopeBranch: '',
+    scopeTroop: '',
+  });
   const [accountFeedback, setAccountFeedback] = useState<{ variant: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -90,7 +128,7 @@ export function AdminSettingsTab({
   }, [settings]);
 
   useEffect(() => {
-    if (section !== 'security') return;
+    if (section !== 'security' || !permissions.canManageStaffRoles) return;
     let active = true;
     setLoadingAccounts(true);
     fetchAdminAccounts()
@@ -271,16 +309,25 @@ export function AdminSettingsTab({
     }
     setBusy(true);
     try {
-      const created = await createAdminAccount(uname, newAdminPass, newAdminConfirm);
+      const created = await createAdminAccount(uname, newAdminPass, newAdminConfirm, {
+        role: newAdminRole,
+        fullName: newAdminFullName.trim(),
+        email: newAdminEmail.trim(),
+        scopeBranch: newAdminRole === 'branch_manager' ? newAdminScopeBranch : '',
+        scopeTroop: newAdminRole === 'leader' ? newAdminScopeTroop : '',
+      });
       setAccounts((prev) => [...prev, created].sort((a, b) => a.username.localeCompare(b.username)));
       setNewAdminUser('');
       setNewAdminPass('');
       setNewAdminConfirm('');
+      setNewAdminFullName('');
+      setNewAdminEmail('');
+      setNewAdminRole('leader');
       setAccountFeedback({
         variant: 'success',
         text: isAr
-          ? `تم إنشاء حساب الإدارة الجديد "${created.username}" وحفظه في قاعدة البيانات.`
-          : `Compte administrateur "${created.username}" créé avec succès.`,
+          ? `تم إنشاء حساب "${created.username}" بصلاحية (${getRoleLabel(created.role, lang)}) بنجاح.`
+          : `Compte "${created.username}" (${getRoleLabel(created.role, lang)}) créé avec succès.`,
       });
     } catch (err) {
       const code =
@@ -321,6 +368,35 @@ export function AdminSettingsTab({
         text: isAr
           ? 'لا يمكن حذف آخر حساب إدارة متبقٍ.'
           : 'Impossible de supprimer le dernier compte administrateur.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveStaffEdit = async (username: string) => {
+    setBusy(true);
+    setAccountFeedback(null);
+    try {
+      const updated = await updateAdminAccount(username, {
+        role: editStaffDraft.role,
+        fullName: editStaffDraft.fullName.trim(),
+        email: editStaffDraft.email.trim(),
+        scopeBranch: editStaffDraft.role === 'branch_manager' ? editStaffDraft.scopeBranch : '',
+        scopeTroop: editStaffDraft.role === 'leader' ? editStaffDraft.scopeTroop : '',
+      });
+      setAccounts((prev) => prev.map((a) => (a.username === username ? updated : a)));
+      setEditingStaffUser(null);
+      setAccountFeedback({
+        variant: 'success',
+        text: isAr
+          ? `تم تحديث صلاحيات حساب "${username}" بنجاح.`
+          : `Rôle et périmètre de "${username}" mis à jour.`,
+      });
+    } catch {
+      setAccountFeedback({
+        variant: 'error',
+        text: isAr ? 'تعذر تحديث صلاحيات الحساب.' : 'Impossible de mettre à jour ce compte.',
       });
     } finally {
       setBusy(false);
@@ -748,24 +824,28 @@ export function AdminSettingsTab({
             )}
           </div>
 
-          {/* Multi-admin account creation & directory */}
+          {/* Multi-role staff account creation & directory (general_director only) */}
+          {permissions.canManageStaffRoles && (
           <div className="bg-white border border-[var(--scout-border)] rounded-[var(--radius-lg)] p-6 space-y-5">
-            <div>
-              <h3 className="font-[var(--font-display)] font-extrabold text-[16px] text-[#073B70]">
-                {isAr ? 'إنشاء حساب إدارة جديد' : 'Créer un nouveau compte administrateur'}
-              </h3>
-              <p className="text-[12.5px] text-[var(--scout-text-muted)] mt-0.5">
-                {isAr
-                  ? 'أضف حساباً إدارياً جديداً محفوظاً ومشفراً في قاعدة البيانات مع صلاحية الولوج إلى لوحة الإدارة.'
-                  : 'Ajoutez un nouveau compte administrateur chiffré dans la base de données.'}
-              </p>
+            <div className="flex items-start gap-2.5">
+              <ShieldCheckIcon className="w-5 h-5 text-[#F47721] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="font-[var(--font-display)] font-extrabold text-[16px] text-[#073B70]">
+                  {isAr ? 'إدارة الطاقم الإداري والأدوار (5 مستويات)' : 'Gestion de l’équipe et des rôles (RBAC)'}
+                </h3>
+                <p className="text-[12.5px] text-[var(--scout-text-muted)] mt-0.5">
+                  {isAr
+                    ? 'أنشئ حسابات بـ صلاحيات محددة: المدير العام، مسؤول المندوبية، مسؤول الفرع، أو القائد (قراءة فقط لفوجه).'
+                    : 'Créez des comptes staff avec des rôles et périmètres précis : Directeur, Délégation, Branche ou Chef.'}
+                </p>
+              </div>
             </div>
 
             <form onSubmit={handleCreateAccount} className="space-y-4">
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div>
                   <label htmlFor="new-admin-user" className="scout-label">
-                    {isAr ? 'اسم المستخدم الجديد' : "Nom d'utilisateur"}
+                    {isAr ? 'اسم المستخدم *' : "Nom d'utilisateur *"}
                   </label>
                   <input
                     id="new-admin-user"
@@ -774,13 +854,95 @@ export function AdminSettingsTab({
                     required
                     value={newAdminUser}
                     onChange={(e) => setNewAdminUser(e.target.value)}
-                    placeholder="chef-safi"
+                    placeholder="chef-amal"
                     className="scout-input"
                   />
                 </div>
                 <div>
+                  <label htmlFor="new-admin-fullname" className="scout-label">
+                    {isAr ? 'الاسم الكامل' : 'Nom complet'}
+                  </label>
+                  <input
+                    id="new-admin-fullname"
+                    type="text"
+                    value={newAdminFullName}
+                    onChange={(e) => setNewAdminFullName(e.target.value)}
+                    placeholder={isAr ? 'الاسم والنسب' : 'Nom et prénom'}
+                    className="scout-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="new-admin-email" className="scout-label">
+                    {isAr ? 'البريد الإلكتروني' : 'Email'}
+                  </label>
+                  <input
+                    id="new-admin-email"
+                    type="email"
+                    dir="ltr"
+                    value={newAdminEmail}
+                    onChange={(e) => setNewAdminEmail(e.target.value)}
+                    placeholder="staff@osn-jemaatshaim.ma"
+                    className="scout-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="new-admin-role" className="scout-label">
+                    {isAr ? 'الدور والصلاحية *' : 'Rôle *'}
+                  </label>
+                  <select
+                    id="new-admin-role"
+                    value={newAdminRole}
+                    onChange={(e) => setNewAdminRole(e.target.value as StaffRoleType)}
+                    className="scout-input font-bold text-[#073B70]"
+                  >
+                    {STAFF_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {isAr ? ROLE_LABELS[r].ar : ROLE_LABELS[r].fr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {newAdminRole === 'branch_manager' && (
+                  <div className="sm:col-span-2">
+                    <label htmlFor="new-admin-branch" className="scout-label">
+                      {isAr ? 'الفرع المخصص *' : 'Branche assignée *'}
+                    </label>
+                    <select
+                      id="new-admin-branch"
+                      value={newAdminScopeBranch}
+                      onChange={(e) => setNewAdminScopeBranch(e.target.value)}
+                      className="scout-input"
+                    >
+                      {SCOUT_BRANCHES.map((b) => (
+                        <option key={b.ar} value={b.ar}>
+                          {isAr ? b.ar : b.fr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {newAdminRole === 'leader' && (
+                  <div className="sm:col-span-2">
+                    <label htmlFor="new-admin-troop" className="scout-label">
+                      {isAr ? 'الفوج المخصص للقائد *' : 'Groupe assigné *'}
+                    </label>
+                    <select
+                      id="new-admin-troop"
+                      value={newAdminScopeTroop}
+                      onChange={(e) => setNewAdminScopeTroop(e.target.value)}
+                      className="scout-input"
+                    >
+                      {SCOUT_TROOPS.map((t) => (
+                        <option key={t.id} value={t.ar}>
+                          {isAr ? t.ar : t.fr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div>
                   <label htmlFor="new-admin-pass" className="scout-label">
-                    {isAr ? 'كلمة المرور' : 'Mot de passe'}
+                    {isAr ? 'كلمة المرور *' : 'Mot de passe *'}
                   </label>
                   <input
                     id="new-admin-pass"
@@ -795,7 +957,7 @@ export function AdminSettingsTab({
                 </div>
                 <div>
                   <label htmlFor="new-admin-confirm" className="scout-label">
-                    {isAr ? 'تأكيد كلمة المرور' : 'Confirmation'}
+                    {isAr ? 'تأكيد كلمة المرور *' : 'Confirmation *'}
                   </label>
                   <input
                     id="new-admin-confirm"
@@ -809,6 +971,9 @@ export function AdminSettingsTab({
                   />
                 </div>
               </div>
+              <p className="text-[11.5px] text-[#52657A] bg-[#F5F8FC] border border-[#D7E0EC] rounded-lg px-3 py-2">
+                {isAr ? ROLE_LABELS[newAdminRole].descAr : ROLE_LABELS[newAdminRole].descFr}
+              </p>
               {accountFeedback && (
                 <ScoutAlert
                   variant={accountFeedback.variant}
@@ -839,37 +1004,159 @@ export function AdminSettingsTab({
                 <div className="divide-y divide-[var(--scout-border-subtle)] border border-[var(--scout-border-subtle)] rounded-lg overflow-hidden">
                   {accounts.map((acc) => {
                     const isLast = accounts.length <= 1;
+                    const isEditing = editingStaffUser === acc.username;
                     return (
-                      <div
-                        key={acc.username}
-                        className="px-4 py-3 bg-[#FAFBFD] flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-mono font-bold text-[13px] text-[#073B70]" dir="ltr">
-                            {acc.username}
-                          </p>
-                          <p className="text-[11.5px] text-[#64748B]">
-                            {isAr ? 'صلاحية: مدير عام' : 'Rôle : Administrateur'}
-                          </p>
+                      <div key={acc.username} className="px-4 py-3 bg-[#FAFBFD] space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-mono font-bold text-[13px] text-[#073B70]" dir="ltr">
+                                {acc.username}
+                              </p>
+                              <span className="px-2 py-0.5 rounded bg-[#073B70]/10 text-[#073B70] text-[10.5px] font-bold">
+                                {getRoleLabel(acc.role, lang)}
+                              </span>
+                            </div>
+                            <p className="text-[11.5px] text-[#64748B]">
+                              {[
+                                acc.fullName,
+                                acc.scopeBranch && `${isAr ? 'الفرع:' : 'Branche:'} ${acc.scopeBranch}`,
+                                acc.scopeTroop && `${isAr ? 'الفوج:' : 'Groupe:'} ${acc.scopeTroop}`,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ') ||
+                                (isAr
+                                  ? ROLE_LABELS[acc.role]?.descAr || ''
+                                  : ROLE_LABELS[acc.role]?.descFr || '')}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingStaffUser(null);
+                                } else {
+                                  setEditingStaffUser(acc.username);
+                                  setEditStaffDraft({
+                                    role: acc.role,
+                                    fullName: acc.fullName || '',
+                                    email: acc.email || '',
+                                    scopeBranch: acc.scopeBranch || SCOUT_BRANCHES[0].ar,
+                                    scopeTroop: acc.scopeTroop || SCOUT_TROOPS[0].ar,
+                                  });
+                                }
+                              }}
+                              title={isAr ? 'تعديل الدور والنطاق' : 'Modifier le rôle'}
+                              className="w-8 h-8 rounded-md bg-white border border-[var(--scout-border)] text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center cursor-pointer"
+                            >
+                              {isEditing ? (
+                                <CloseIcon className="w-3.5 h-3.5" />
+                              ) : (
+                                <PencilIcon className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || isLast}
+                              onClick={() => handleDeleteAccount(acc.username)}
+                              title={
+                                isLast
+                                  ? isAr
+                                    ? 'لا يمكن حذف آخر حساب متبقٍ'
+                                    : 'Dernier compte protégé'
+                                  : isAr
+                                  ? 'حذف الحساب'
+                                  : 'Supprimer'
+                              }
+                              aria-label={isAr ? 'حذف الحساب' : 'Supprimer'}
+                              className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
+                            >
+                              <TrashIcon className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          disabled={busy || isLast}
-                          onClick={() => handleDeleteAccount(acc.username)}
-                          title={
-                            isLast
-                              ? isAr
-                                ? 'لا يمكن حذف آخر حساب متبقٍ'
-                                : 'Dernier compte protégé'
-                              : isAr
-                              ? 'حذف الحساب'
-                              : 'Supprimer'
-                          }
-                          aria-label={isAr ? 'حذف الحساب' : 'Supprimer'}
-                          className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center shrink-0 cursor-pointer"
-                        >
-                          <TrashIcon className="w-3.5 h-3.5" />
-                        </button>
+
+                        {isEditing && (
+                          <div className="pt-2 border-t border-[var(--scout-border-subtle)] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-end">
+                            <div>
+                              <label className="scout-label text-[11px]">{isAr ? 'الدور' : 'Rôle'}</label>
+                              <select
+                                value={editStaffDraft.role}
+                                onChange={(e) =>
+                                  setEditStaffDraft((d) => ({
+                                    ...d,
+                                    role: e.target.value as StaffRoleType,
+                                  }))
+                                }
+                                className="scout-input min-h-[34px] py-1 text-[12px]"
+                              >
+                                {STAFF_ROLES.map((r) => (
+                                  <option key={r} value={r}>
+                                    {isAr ? ROLE_LABELS[r].ar : ROLE_LABELS[r].fr}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            {editStaffDraft.role === 'branch_manager' && (
+                              <div>
+                                <label className="scout-label text-[11px]">{isAr ? 'الفرع' : 'Branche'}</label>
+                                <select
+                                  value={editStaffDraft.scopeBranch}
+                                  onChange={(e) =>
+                                    setEditStaffDraft((d) => ({ ...d, scopeBranch: e.target.value }))
+                                  }
+                                  className="scout-input min-h-[34px] py-1 text-[12px]"
+                                >
+                                  {SCOUT_BRANCHES.map((b) => (
+                                    <option key={b.ar} value={b.ar}>
+                                      {isAr ? b.ar : b.fr}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                            {editStaffDraft.role === 'leader' && (
+                              <div>
+                                <label className="scout-label text-[11px]">{isAr ? 'الفوج' : 'Groupe'}</label>
+                                <select
+                                  value={editStaffDraft.scopeTroop}
+                                  onChange={(e) =>
+                                    setEditStaffDraft((d) => ({ ...d, scopeTroop: e.target.value }))
+                                  }
+                                  className="scout-input min-h-[34px] py-1 text-[12px]"
+                                >
+                                  {SCOUT_TROOPS.map((t) => (
+                                    <option key={t.id} value={t.ar}>
+                                      {isAr ? t.ar : t.fr}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                            <div>
+                              <label className="scout-label text-[11px]">{isAr ? 'الاسم الكامل' : 'Nom'}</label>
+                              <input
+                                type="text"
+                                value={editStaffDraft.fullName}
+                                onChange={(e) =>
+                                  setEditStaffDraft((d) => ({ ...d, fullName: e.target.value }))
+                                }
+                                className="scout-input min-h-[34px] py-1 text-[12px]"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => handleSaveStaffEdit(acc.username)}
+                              className="scout-btn scout-btn-primary min-h-[34px] px-3 text-[12px]"
+                            >
+                              <SaveIcon className="w-3.5 h-3.5" />
+                              <span>{isAr ? 'حفظ' : 'Enregistrer'}</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -877,6 +1164,7 @@ export function AdminSettingsTab({
               )}
             </div>
           </div>
+          )}
         </div>
       )}
 

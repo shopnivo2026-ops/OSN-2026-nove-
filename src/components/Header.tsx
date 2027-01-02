@@ -27,7 +27,6 @@ interface HeaderProps {
 }
 
 const SECTION_TARGETS: Partial<Record<PageView, string>> = {
-  video: 'activities-video-section',
   organization: 'organization-members-section',
   activities: 'our-activities-section',
   partners: 'partners-section',
@@ -116,7 +115,6 @@ export function Header({
     { id: 'home', label: t.navHome, icon: SolidGridIcon },
     { id: 'organization', label: t.navOrganization, icon: SolidUsersIcon },
     { id: 'activities', label: lang === 'ar' ? 'الأنشطة' : 'Activités', icon: SolidCalendarEventsIcon },
-    { id: 'video', label: t.navVideo, icon: SolidFilmIcon },
     { id: 'partners', label: t.navPartners, icon: SolidAwardIcon },
     { id: 'register', label: t.navRegister, icon: SolidUserPlusIcon },
     { id: 'track', label: t.navTrack, icon: SolidSearchBadgeIcon },

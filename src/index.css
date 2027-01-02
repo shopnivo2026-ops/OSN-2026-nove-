@@ -157,21 +157,24 @@
 }
 
 @layer components {
-  /* App Shell — Clean Luminous Platform Gradient Canvas (No Repeated Logos) */
+  /* App Shell — Refined Cool Frosted Luminous Mesh & Subtle Moroccan Compass Lattice */
   .scout-app-shell {
     position: relative;
     min-height: 100dvh;
     width: 100%;
     display: flex;
     flex-direction: column;
-    background-color: #EAF2FB;
+    background-color: #E4EFFA;
     background-image:
-      radial-gradient(ellipse 68% 42% at 10% 8%, rgba(164, 206, 250, 0.72) 0%, rgba(255, 255, 255, 0) 64%),
-      radial-gradient(ellipse 64% 40% at 90% 16%, rgba(254, 208, 166, 0.56) 0%, rgba(255, 255, 255, 0) 62%),
-      radial-gradient(ellipse 72% 46% at 18% 52%, rgba(176, 214, 252, 0.62) 0%, rgba(255, 255, 255, 0) 66%),
-      radial-gradient(ellipse 66% 44% at 84% 76%, rgba(253, 212, 174, 0.5) 0%, rgba(255, 255, 255, 0) 64%),
-      radial-gradient(ellipse 60% 40% at 50% 96%, rgba(182, 218, 252, 0.52) 0%, rgba(255, 255, 255, 0) 68%),
-      linear-gradient(180deg, #EDF5FD 0%, #F7FBFF 38%, #EBF3FC 72%, #F4F9FE 100%);
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96' fill='none'%3E%3Cpath d='M48 0V96M0 48H96' stroke='%23073B70' stroke-opacity='0.036' stroke-width='0.75'/%3E%3Cpath d='M48 22L55 41L74 48L55 55L48 74L41 55L22 48L41 41Z' stroke='%23073B70' stroke-opacity='0.044' stroke-width='0.8'/%3E%3Ccircle cx='48' cy='48' r='2.1' fill='%23F47721' fill-opacity='0.065'/%3E%3C/svg%3E"),
+      radial-gradient(ellipse 76% 50% at 8% 0%, rgba(120, 182, 245, 0.44) 0%, rgba(255, 255, 255, 0) 64%),
+      radial-gradient(ellipse 66% 44% at 94% 12%, rgba(253, 196, 148, 0.28) 0%, rgba(255, 255, 255, 0) 62%),
+      radial-gradient(ellipse 80% 52% at 14% 48%, rgba(142, 198, 246, 0.38) 0%, rgba(255, 255, 255, 0) 68%),
+      radial-gradient(ellipse 70% 48% at 88% 66%, rgba(168, 210, 248, 0.36) 0%, rgba(255, 255, 255, 0) 64%),
+      radial-gradient(ellipse 60% 40% at 78% 92%, rgba(252, 206, 166, 0.24) 0%, rgba(255, 255, 255, 0) 66%),
+      radial-gradient(ellipse 72% 48% at 24% 96%, rgba(132, 192, 246, 0.36) 0%, rgba(255, 255, 255, 0) 66%),
+      linear-gradient(168deg, #E2EEF9 0%, #F0F7FD 34%, #E6F0FA 68%, #EEF5FC 100%);
+    background-size: 96px 96px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
     color: var(--scout-text);
   }
 
@@ -255,28 +258,30 @@
   .scout-band-navy {
     position: relative;
     background: linear-gradient(
-      145deg,
-      rgba(255, 255, 255, 0.62) 0%,
-      rgba(232, 243, 254, 0.48) 52%,
-      rgba(255, 255, 255, 0.56) 100%
+      155deg,
+      rgba(222, 237, 252, 0.58) 0%,
+      rgba(241, 248, 255, 0.44) 48%,
+      rgba(226, 240, 253, 0.58) 100%
     );
-    border-top: 1px solid rgba(255, 255, 255, 0.85);
-    border-bottom: 1px solid rgba(7, 59, 112, 0.06);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    border-top: 1px solid rgba(255, 255, 255, 0.9);
+    border-bottom: 1px solid rgba(7, 59, 112, 0.08);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      inset 0 -1px 0 rgba(7, 59, 112, 0.04);
     color: #073B70;
   }
 
   .scout-band-ivory {
     position: relative;
     background: linear-gradient(
-      145deg,
-      rgba(255, 255, 255, 0.68) 0%,
-      rgba(244, 249, 255, 0.54) 52%,
-      rgba(255, 255, 255, 0.6) 100%
+      155deg,
+      rgba(255, 255, 255, 0.64) 0%,
+      rgba(244, 249, 255, 0.48) 54%,
+      rgba(252, 246, 240, 0.44) 100%
     );
-    border-top: 1px solid rgba(255, 255, 255, 0.9);
-    border-bottom: 1px solid rgba(7, 59, 112, 0.05);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
+    border-top: 1px solid rgba(255, 255, 255, 0.95);
+    border-bottom: 1px solid rgba(7, 59, 112, 0.06);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96);
     color: #073B70;
   }
 
@@ -353,15 +358,28 @@
   .scout-hero-glass-panel {
     position: relative;
     background: linear-gradient(
-      145deg,
-      rgba(255, 255, 255, 0.56) 0%,
-      rgba(244, 249, 255, 0.4) 52%,
-      rgba(255, 255, 255, 0.48) 100%
+      160deg,
+      rgba(255, 255, 255, 0.2) 0%,
+      rgba(240, 247, 254, 0.1) 52%,
+      rgba(228, 239, 250, 0.28) 100%
     );
-    border-bottom: 1px solid rgba(255, 255, 255, 0.9);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.78);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.95),
-      inset 0 -1px 0 rgba(7, 59, 112, 0.06);
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      inset 0 -1px 0 rgba(7, 59, 112, 0.05);
+  }
+
+  /* Subtle etched Moroccan compass lattice gliding softly across the glass surface */
+  .scout-hero-glass-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120' fill='none'%3E%3Cpath d='M60 0V120M0 60H120' stroke='%23073B70' stroke-opacity='0.032' stroke-width='0.75'/%3E%3Cpath d='M60 28L69 51L92 60L69 69L60 92L51 69L28 60L51 51Z' stroke='%23073B70' stroke-opacity='0.04' stroke-width='0.8'/%3E%3Ccircle cx='60' cy='60' r='2.4' fill='%23F47721' fill-opacity='0.055'/%3E%3C/svg%3E");
+    background-size: 120px 120px;
+    mask-image: radial-gradient(ellipse 88% 82% at 50% 48%, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0.25) 68%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 88% 82% at 50% 48%, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0.25) 68%, transparent 100%);
   }
 
   .scout-hero-glass-metrics {
@@ -446,14 +464,20 @@
   }
 
   .scout-glass-orb-blue {
-    background: radial-gradient(circle at 35% 35%, rgba(186, 217, 250, 0.62) 0%, rgba(212, 232, 252, 0.25) 55%, rgba(255, 255, 255, 0) 76%);
-    animation: scoutAmbientBreath 12s ease-in-out infinite;
+    background: radial-gradient(circle at 38% 36%, rgba(132, 188, 246, 0.58) 0%, rgba(188, 220, 252, 0.26) 52%, rgba(255, 255, 255, 0) 76%);
+    animation: scoutAmbientBreath 13s ease-in-out infinite;
     will-change: transform, opacity;
   }
 
   .scout-glass-orb-peach {
-    background: radial-gradient(circle at 55% 45%, rgba(254, 216, 179, 0.56) 0%, rgba(253, 232, 210, 0.22) 55%, rgba(255, 255, 255, 0) 76%);
-    animation: scoutAmbientBreath 14s ease-in-out 2s infinite;
+    background: radial-gradient(circle at 52% 46%, rgba(253, 206, 162, 0.44) 0%, rgba(253, 226, 200, 0.2) 54%, rgba(255, 255, 255, 0) 76%);
+    animation: scoutAmbientBreath 15s ease-in-out 2.2s infinite;
+    will-change: transform, opacity;
+  }
+
+  .scout-glass-orb-ice {
+    background: radial-gradient(circle at 50% 50%, rgba(186, 230, 253, 0.52) 0%, rgba(224, 242, 254, 0.22) 54%, rgba(255, 255, 255, 0) 78%);
+    animation: scoutAmbientBreath 17s ease-in-out 4s infinite;
     will-change: transform, opacity;
   }
 
@@ -724,17 +748,16 @@
     white-space: nowrap;
   }
 
-  /* Soft Platform Color Wash (Replaced Repeated SVG Geometric Pattern) */
+  /* Delicate Authentic Moroccan Eight-Point Compass Star Lattice */
   .zellij-pattern {
-    background-image:
-      radial-gradient(circle at 18% 22%, rgba(7, 59, 112, 0.12) 0%, transparent 46%),
-      radial-gradient(circle at 82% 78%, rgba(244, 119, 33, 0.12) 0%, transparent 48%);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64' fill='none'%3E%3Cpath d='M32 0L38 18L56 24L38 30L32 48L26 30L8 24L26 18Z' stroke='%23073B70' stroke-width='1.1' stroke-opacity='0.8'/%3E%3Cpath d='M32 16L48 32L32 48L16 32Z' stroke='%23F47721' stroke-width='0.9' stroke-opacity='0.55'/%3E%3Ccircle cx='32' cy='32' r='2' fill='%23073B70' fill-opacity='0.65'/%3E%3C/svg%3E");
+    background-size: 64px 64px;
   }
 
-  /* Subtle faded background canvas with translucent white overlay & corner scout motifs */
+  /* Cohesive Cool Frosted Glass Canvas for Portal, Login, Activation & Registration Views */
   .scout-section-canvas {
     position: relative;
-    background-color: var(--scout-bg);
+    background-color: #E5EFFA;
     overflow-x: clip;
   }
 
@@ -743,11 +766,13 @@
     position: absolute;
     inset: 0;
     background-image:
-      linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(243, 246, 250, 0.88) 45%, rgba(255, 255, 255, 0.76) 100%),
-      radial-gradient(circle at 0% 0%, rgba(7, 59, 112, 0.08) 0%, transparent 32%),
-      radial-gradient(circle at 100% 100%, rgba(244, 119, 33, 0.09) 0%, transparent 34%),
-      radial-gradient(circle at 100% 0%, rgba(244, 119, 33, 0.05) 0%, transparent 26%),
-      radial-gradient(circle at 0% 100%, rgba(7, 59, 112, 0.06) 0%, transparent 28%);
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='88' height='88' viewBox='0 0 88 88' fill='none'%3E%3Cpath d='M44 0V88M0 44H88' stroke='%23073B70' stroke-opacity='0.032' stroke-width='0.75'/%3E%3Cpath d='M44 20L50 38L68 44L50 50L44 68L38 50L20 44L38 38Z' stroke='%23073B70' stroke-opacity='0.042' stroke-width='0.8'/%3E%3Ccircle cx='44' cy='44' r='1.9' fill='%23F47721' fill-opacity='0.06'/%3E%3C/svg%3E"),
+      radial-gradient(ellipse 68% 48% at 6% 4%, rgba(124, 184, 244, 0.38) 0%, rgba(255, 255, 255, 0) 64%),
+      radial-gradient(ellipse 62% 44% at 94% 12%, rgba(253, 198, 152, 0.26) 0%, rgba(255, 255, 255, 0) 62%),
+      radial-gradient(ellipse 72% 48% at 86% 92%, rgba(142, 198, 246, 0.34) 0%, rgba(255, 255, 255, 0) 66%),
+      radial-gradient(ellipse 58% 42% at 14% 88%, rgba(252, 210, 174, 0.2) 0%, rgba(255, 255, 255, 0) 64%),
+      linear-gradient(168deg, #E3EEF9 0%, #F1F7FD 48%, #E6F0FA 100%);
+    background-size: 88px 88px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
     pointer-events: none;
     z-index: 0;
   }
@@ -1800,6 +1825,37 @@
   }
 }
 
+/* Serene opposite-direction panoramic drift for Hero photo wall rows */
+.scout-pano-drift-a {
+  animation: scoutPanoDriftA 44s ease-in-out infinite;
+  will-change: transform;
+}
+
+.scout-pano-drift-b {
+  animation: scoutPanoDriftB 50s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes scoutPanoDriftA {
+  0%,
+  100% {
+    transform: translate3d(-2.5%, 0, 0);
+  }
+  50% {
+    transform: translate3d(2.5%, 0, 0);
+  }
+}
+
+@keyframes scoutPanoDriftB {
+  0%,
+  100% {
+    transform: translate3d(2.5%, 0, 0);
+  }
+  50% {
+    transform: translate3d(-2.5%, 0, 0);
+  }
+}
+
 /* Dignified slow orbital compass ring around the Hero Emblem */
 .scout-emblem-orbit {
   animation: scoutSlowOrbit 34s linear infinite;
@@ -2397,7 +2453,8 @@ html[dir="ltr"] .scout-top-accent-hover::before {
   .scout-scroll-cue,
   .scout-emblem-float,
   .scout-glass-orb-blue,
-  .scout-glass-orb-peach {
+  .scout-glass-orb-peach,
+  .scout-glass-orb-ice {
     animation: none !important;
   }
 
@@ -2416,8 +2473,11 @@ html[dir="ltr"] .scout-top-accent-hover::before {
   }
 
   .scout-hero-parallax-bg,
-  .scout-hero-parallax-content {
+  .scout-hero-parallax-content,
+  .scout-pano-drift-a,
+  .scout-pano-drift-b {
     transform: none !important;
+    animation: none !important;
     opacity: 1 !important;
   }
 }

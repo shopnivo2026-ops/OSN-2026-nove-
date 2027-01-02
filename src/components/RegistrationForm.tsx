@@ -7,8 +7,13 @@ import {
   CameraIcon,
   CheckCircleIcon,
   CheckIcon,
+  CloseIcon,
+  CopyIcon,
+  EyeIcon,
+  FileTextIcon,
   GraduationCapIcon,
   HomeIcon,
+  LockIcon,
   MailIcon,
   MapPinIcon,
   PhoneIcon,
@@ -16,16 +21,21 @@ import {
   SendIcon,
   ShieldCheckIcon,
   ShieldIcon,
+  SolidDocumentIcon,
+  SolidFilmIcon,
   SolidUserPlusIcon,
   SpinnerIcon,
   StarIcon,
   TentIcon,
   TrashIcon,
+  UploadIcon,
   UserIcon,
   UsersIcon,
   WhatsAppIcon,
 } from './ScoutIcons';
+import { createPortal } from 'react-dom';
 import { RegistrationDocumentsSection } from './RegistrationDocumentsSection';
+import { RegistrationVideoTutorial } from './RegistrationVideoTutorial';
 import { ScoutAlert } from './ScoutAlert';
 import { ScoutCombobox, ScoutSelect } from './ScoutSelect';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -34,10 +44,13 @@ import { submitRegistration } from '../services/scoutService';
 import {
   EDUCATION_LEVEL_GROUPS,
   SAFI_LOCALITY_GROUPS,
+  SCOUT_BRANCHES,
   SCOUT_STAGES,
   SCOUT_TALENT_GROUPS,
   SCOUT_TROOPS,
+  type Gender,
   type Language,
+  type RegistrationDocumentItem,
   type ScoutStage,
   type SelectOptionItem,
   type TrackingStatusRecord,
@@ -48,6 +61,9 @@ import {
   cropPhotoToPortrait,
 } from '../utils/portalHelpers';
 import {
+  isSafeDocumentDataUrl,
+  normalizePhoneInput,
+  validateDocumentFile,
   validatePhotoFile,
   validateRegistrationInput,
   type ValidationErrors,
@@ -66,8 +82,11 @@ type StepId = 1 | 2 | 3 | 4;
 interface DraftPayload {
   fullName: string;
   birthDate: string;
+  gender: Gender;
+  branch: string;
   troop: string;
   stage: ScoutStage | '';
+  patrol: string;
   phone: string;
   whatsapp: string;
   email: string;
@@ -77,19 +96,36 @@ interface DraftPayload {
   schoolName: string;
   guardianName: string;
   guardianPhone: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
   talent?: string;
   previousOrganization?: string;
   nationalId?: string;
   photoThumb?: string;
 }
 
-const DRAFT_STORAGE_KEY = 'osn_js_registration_draft_v1';
+const DRAFT_STORAGE_KEY = 'osn_js_registration_draft_v2';
 
 const STEP_FIELDS: Record<Exclude<StepId, 4>, (keyof ValidationErrors)[]> = {
-  1: ['fullName', 'birthDate', 'troop', 'stage'],
-  2: ['phone', 'whatsapp', 'email', 'city'],
-  3: ['educationLevel', 'guardianPhone'],
+  1: ['fullName', 'birthDate', 'gender', 'troop', 'stage'],
+  2: ['phone', 'whatsapp', 'email', 'city', 'educationLevel', 'guardianPhone', 'emergencyContactPhone'],
+  3: [],
 };
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to read file'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
 
 function getTodayIsoDate(): string {
   const now = new Date();
@@ -147,13 +183,21 @@ export function RegistrationForm({
 
   const savedDraft = useMemo(() => loadDraftFromStorage(), []);
 
+  const cinDocInputRef = useRef<HTMLInputElement | null>(null);
+  const adminDocInputRef = useRef<HTMLInputElement | null>(null);
+
   const [activeStep, setActiveStep] = useState<StepId>(1);
-  const [declarationAccepted, setDeclarationAccepted] = useState(false);
+  const [acceptedRules, setAcceptedRules] = useState(false);
+  const [acceptedDataProcessing, setAcceptedDataProcessing] = useState(false);
+  const [confirmedAccuracy, setConfirmedAccuracy] = useState(false);
 
   const [fullName, setFullName] = useState(savedDraft?.fullName ?? '');
   const [birthDate, setBirthDate] = useState(savedDraft?.birthDate ?? '');
+  const [gender, setGender] = useState<Gender>(savedDraft?.gender === 'female' ? 'female' : 'male');
+  const [branch, setBranch] = useState(savedDraft?.branch || SCOUT_BRANCHES[0].ar);
   const [troop, setTroop] = useState(initialTroop || savedDraft?.troop || '');
   const [stage, setStage] = useState<ScoutStage | ''>(savedDraft?.stage ?? '');
+  const [patrol, setPatrol] = useState(savedDraft?.patrol ?? '');
   const [phone, setPhone] = useState(savedDraft?.phone ?? '');
   const [whatsapp, setWhatsapp] = useState(savedDraft?.whatsapp ?? '');
   const [email, setEmail] = useState(savedDraft?.email ?? '');
@@ -163,19 +207,39 @@ export function RegistrationForm({
   const [schoolName, setSchoolName] = useState(savedDraft?.schoolName ?? '');
   const [guardianName, setGuardianName] = useState(savedDraft?.guardianName ?? '');
   const [guardianPhone, setGuardianPhone] = useState(savedDraft?.guardianPhone ?? '');
+  const [emergencyContactName, setEmergencyContactName] = useState(
+    savedDraft?.emergencyContactName ?? ''
+  );
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState(
+    savedDraft?.emergencyContactPhone ?? ''
+  );
   const [talent, setTalent] = useState(savedDraft?.talent ?? '');
-  const [previousOrganization, setPreviousOrganization] = useState(savedDraft?.previousOrganization ?? '');
+  const [previousOrganization, setPreviousOrganization] = useState(
+    savedDraft?.previousOrganization ?? ''
+  );
   const [nationalId, setNationalId] = useState(savedDraft?.nationalId ?? '');
   const [photoPreview, setPhotoPreview] = useState<string | null>(savedDraft?.photoThumb ?? null);
   const [photoThumb, setPhotoThumb] = useState<string | undefined>(savedDraft?.photoThumb);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
+  // Uploaded documents (not persisted in localStorage to avoid quota overflow)
+  const [nationalIdDoc, setNationalIdDoc] = useState<RegistrationDocumentItem | null>(null);
+  const [adminDocuments, setAdminDocuments] = useState<RegistrationDocumentItem[]>([]);
+  const [docError, setDocError] = useState<string | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<{
+    name: string;
+    mimeType: string;
+    dataUrl: string;
+  } | null>(null);
+
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [declarationError, setDeclarationError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [receipt, setReceipt] = useState<TrackingStatusRecord | null>(null);
+  const [receipt, setReceipt] = useState<(TrackingStatusRecord & { generatedUsername?: string }) | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showTutorial, setShowTutorial] = useState(false);
   const [draftNotice, setDraftNotice] = useState<boolean>(
     Boolean(
       savedDraft?.fullName ||
@@ -198,6 +262,7 @@ export function RegistrationForm({
       birthDate ||
       troop ||
       stage ||
+      patrol.trim() ||
       phone.trim() ||
       whatsapp.trim() ||
       email.trim() ||
@@ -206,13 +271,15 @@ export function RegistrationForm({
       schoolName.trim() ||
       guardianName.trim() ||
       guardianPhone.trim() ||
+      emergencyContactName.trim() ||
+      emergencyContactPhone.trim() ||
       talent.trim() ||
       previousOrganization.trim() ||
       nationalId.trim() ||
       photoThumb
   );
 
-  // Silently persist draft to localStorage so accidental refreshes never lose candidate work
+  // Silently persist text draft + thumbnail to localStorage
   useEffect(() => {
     if (receipt) return;
     if (!hasEnteredAnyData) return;
@@ -220,47 +287,57 @@ export function RegistrationForm({
       const draft: DraftPayload = {
         fullName,
         birthDate,
+        gender,
+        branch,
         troop,
         stage,
+        patrol,
         phone,
         whatsapp,
         email,
         city,
         address,
-      educationLevel,
-      schoolName,
-      guardianName,
-      guardianPhone,
-      talent,
-      previousOrganization,
-      nationalId,
-      photoThumb,
-    };
-    localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
-  } catch {
-    // Ignore quota or privacy-mode storage errors
-  }
-}, [
-  fullName,
-  birthDate,
-  troop,
-  stage,
-  phone,
-  whatsapp,
-  email,
-  city,
-  address,
-  educationLevel,
-  schoolName,
-  guardianName,
-  guardianPhone,
-  talent,
-  previousOrganization,
-  nationalId,
-  photoThumb,
-  hasEnteredAnyData,
-  receipt,
-]);
+        educationLevel,
+        schoolName,
+        guardianName,
+        guardianPhone,
+        emergencyContactName,
+        emergencyContactPhone,
+        talent,
+        previousOrganization,
+        nationalId,
+        photoThumb,
+      };
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    } catch {
+      // Ignore quota or privacy-mode storage errors
+    }
+  }, [
+    fullName,
+    birthDate,
+    gender,
+    branch,
+    troop,
+    stage,
+    patrol,
+    phone,
+    whatsapp,
+    email,
+    city,
+    address,
+    educationLevel,
+    schoolName,
+    guardianName,
+    guardianPhone,
+    emergencyContactName,
+    emergencyContactPhone,
+    talent,
+    previousOrganization,
+    nationalId,
+    photoThumb,
+    hasEnteredAnyData,
+    receipt,
+  ]);
 
   const calculatedAge = useMemo(() => getAgeFromBirthDate(birthDate), [birthDate]);
   const suggestedStage = useMemo(() => {
@@ -347,6 +424,15 @@ export function RegistrationForm({
       : `${selectedStageMeta.fr} (${selectedStageMeta.ageFr})`;
   }, [selectedStageMeta, lang]);
 
+  const branchOptions = useMemo<SelectOptionItem[]>(
+    () =>
+      SCOUT_BRANCHES.map((b) => ({
+        value: b.ar,
+        label: lang === 'ar' ? b.ar : b.fr,
+      })),
+    [lang]
+  );
+
   // Individual required field checks for live visual checkmarks & progress tracking
   const fieldValid = {
     fullName: fullName.trim().length >= 3 && fullName.trim().length <= 100,
@@ -356,14 +442,17 @@ export function RegistrationForm({
     phone: /^[+\d][\d\s-]{7,20}$/.test(phone.trim()),
     email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim()),
     city: city.trim().length >= 2,
-    educationLevel: educationLevel.trim().length >= 2,
   };
+
+  const allConsentsAccepted = acceptedRules && acceptedDataProcessing && confirmedAccuracy;
+  const attachedDocsCount =
+    (photoPreview ? 1 : 0) + (nationalIdDoc ? 1 : 0) + adminDocuments.length;
 
   const step1Done = [fieldValid.fullName, fieldValid.birthDate, fieldValid.troop, fieldValid.stage];
   const step2Done = [fieldValid.phone, fieldValid.email, fieldValid.city];
-  const step3Done = [fieldValid.educationLevel];
+  const step3Done = [Boolean(photoPreview || nationalIdDoc || adminDocuments.length)];
 
-  const allRequiredChecks = [...step1Done, ...step2Done, ...step3Done];
+  const allRequiredChecks = [...step1Done, ...step2Done];
   const completedCount = allRequiredChecks.filter(Boolean).length;
   const totalRequired = allRequiredChecks.length;
   const missingCount = totalRequired - completedCount;
@@ -384,7 +473,7 @@ export function RegistrationForm({
       num: '01',
       title: lang === 'ar' ? 'الهوية والانتماء الكشفي' : 'Identité & Affiliation',
       shortTitle: lang === 'ar' ? 'الهوية' : 'Identité',
-      desc: lang === 'ar' ? 'الاسم، الازدياد، الفوج والصورة' : 'Nom, naissance, groupe et photo',
+      desc: lang === 'ar' ? 'الاسم، الجنس، الفرع، الفوج والصورة' : 'Nom, genre, branche et photo',
       done: step1Done.filter(Boolean).length,
       total: step1Done.length,
       icon: UserIcon,
@@ -392,9 +481,9 @@ export function RegistrationForm({
     {
       id: 2,
       num: '02',
-      title: lang === 'ar' ? 'معلومات التواصل والسكن' : 'Coordonnées & Adresse',
+      title: lang === 'ar' ? 'المعلومات الشخصية والتواصل' : 'Contact & Urgence',
       shortTitle: lang === 'ar' ? 'التواصل' : 'Contact',
-      desc: lang === 'ar' ? 'الهاتف، البريد، المدينة والعنوان' : 'Tél, e-mail, ville et adresse',
+      desc: lang === 'ar' ? 'الهاتف، البريد، العنوان والطوارئ' : 'Tél, e-mail, adresse et urgence',
       done: step2Done.filter(Boolean).length,
       total: step2Done.length,
       icon: PhoneIcon,
@@ -402,20 +491,20 @@ export function RegistrationForm({
     {
       id: 3,
       num: '03',
-      title: lang === 'ar' ? 'المسار الدراسي وولي الأمر' : 'Scolarité & Tuteur',
-      shortTitle: lang === 'ar' ? 'الدراسة' : 'Scolarité',
-      desc: lang === 'ar' ? 'المستوى، المؤسسة وبيانات الولي' : 'Niveau, école et tuteur',
+      title: lang === 'ar' ? 'الوثائق المطلوبة والمعاينة' : 'Pièces & Documents',
+      shortTitle: lang === 'ar' ? 'الوثائق' : 'Documents',
+      desc: lang === 'ar' ? 'الصورة، البطاقة الوطنية والوثائق الإدارية' : 'Photo, CIN et pièces administratives',
       done: step3Done.filter(Boolean).length,
       total: step3Done.length,
-      icon: GraduationCapIcon,
+      icon: FileTextIcon,
     },
     {
       id: 4,
       num: '04',
-      title: lang === 'ar' ? 'المراجعة والتصريح بالشرف' : 'Validation & Déclaration',
+      title: lang === 'ar' ? 'الموافقة والتأكيد النهائي' : 'Consentement & Validation',
       shortTitle: lang === 'ar' ? 'التأكيد' : 'Validation',
-      desc: lang === 'ar' ? 'تدقيق الملف والإيداع النهائي' : 'Vérification et dépôt final',
-      done: completedCount === totalRequired && declarationAccepted ? 1 : 0,
+      desc: lang === 'ar' ? 'المراجعة والموافقة والإرسال' : 'Vérification et dépôt final',
+      done: completedCount === totalRequired && allConsentsAccepted ? 1 : 0,
       total: 1,
       icon: ShieldCheckIcon,
     },
@@ -433,22 +522,34 @@ export function RegistrationForm({
   const getPayload = () => ({
     fullName,
     birthDate,
+    gender,
+    branch: branch || SCOUT_BRANCHES[0].ar,
     troop,
     stage: (stage || 'kashaf') as ScoutStage,
-    phone,
-    whatsapp,
-    email,
+    patrol,
+    phone: normalizePhoneInput(phone),
+    whatsapp: normalizePhoneInput(whatsapp),
+    email: email.replace(/[\u200E\u200F\uFEFF]/g, '').trim(),
     city,
     address,
-    educationLevel,
+    educationLevel: educationLevel || (lang === 'ar' ? 'غير محدد' : 'Non précisé'),
     schoolName,
     guardianName,
-    guardianPhone,
+    guardianPhone: normalizePhoneInput(guardianPhone),
+    emergencyContactName,
+    emergencyContactPhone: normalizePhoneInput(emergencyContactPhone),
     talent,
     previousOrganization,
     nationalId,
     hasPhoto: Boolean(photoPreview),
     photoDataUrl: photoThumb,
+    documents: [
+      ...(nationalIdDoc ? [nationalIdDoc] : []),
+      ...adminDocuments,
+    ],
+    acceptedRules,
+    acceptedDataProcessing,
+    confirmedAccuracy,
   });
 
   const validateSingleField = (field: keyof ValidationErrors) => {
@@ -598,6 +699,94 @@ export function RegistrationForm({
     processPhotoFile(e.dataTransfer.files?.[0]);
   };
 
+  const handleNationalIdDocUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setDocError(null);
+    const check = validateDocumentFile(file);
+    if (!check.valid) {
+      setDocError(
+        check.reason === 'type'
+          ? lang === 'ar'
+            ? 'صيغة غير مدعومة. المسموح: JPG أو PNG أو WebP أو PDF.'
+            : 'Format non pris en charge (JPG, PNG, WebP, PDF).'
+          : lang === 'ar'
+          ? 'حجم الملف يتجاوز 700 كيلوبايت. يرجى ضغط الملف.'
+          : 'Le fichier dépasse 700 Ko. Veuillez le compresser.'
+      );
+      return;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      if (!isSafeDocumentDataUrl(dataUrl)) {
+        setDocError(lang === 'ar' ? 'ملف غير صالح.' : 'Fichier invalide.');
+        return;
+      }
+      setNationalIdDoc({
+        id: `cin-${Date.now()}`,
+        kind: 'national_id',
+        name: file.name,
+        mimeType: file.type,
+        dataUrl,
+        uploadedAtMs: Date.now(),
+      });
+    } catch {
+      setDocError(lang === 'ar' ? 'تعذر قراءة الملف.' : 'Impossible de lire le fichier.');
+    }
+  };
+
+  const handleAdminDocsUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    setDocError(null);
+
+    const remainingSlots = Math.max(0, 4 - adminDocuments.length);
+    if (remainingSlots === 0) {
+      setDocError(
+        lang === 'ar'
+          ? 'الحد الأقصى للوثائق الإدارية هو 4 ملفات.'
+          : 'Maximum 4 documents administratifs.'
+      );
+      return;
+    }
+
+    const nextItems: RegistrationDocumentItem[] = [];
+    for (const file of files.slice(0, remainingSlots)) {
+      const check = validateDocumentFile(file);
+      if (!check.valid) {
+        setDocError(
+          check.reason === 'type'
+            ? lang === 'ar'
+              ? `الملف "${file.name}" بصيغة غير مدعومة (JPG/PNG/WebP/PDF فقط).`
+              : `Format non supporté pour "${file.name}".`
+            : lang === 'ar'
+            ? `الملف "${file.name}" يتجاوز 700 كيلوبايت.`
+            : `"${file.name}" dépasse 700 Ko.`
+        );
+        continue;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        if (!isSafeDocumentDataUrl(dataUrl)) continue;
+        nextItems.push({
+          id: `adm-${Date.now()}-${nextItems.length}`,
+          kind: 'administrative',
+          name: file.name,
+          mimeType: file.type,
+          dataUrl,
+          uploadedAtMs: Date.now(),
+        });
+      } catch {
+        setDocError(lang === 'ar' ? 'تعذر قراءة أحد الملفات.' : 'Impossible de lire un fichier.');
+      }
+    }
+    if (nextItems.length > 0) {
+      setAdminDocuments((prev) => [...prev, ...nextItems].slice(0, 4));
+    }
+  };
+
   const clearDraftStorage = () => {
     try {
       localStorage.removeItem(DRAFT_STORAGE_KEY);
@@ -610,11 +799,16 @@ export function RegistrationForm({
     clearDraftStorage();
     setDraftNotice(false);
     setActiveStep(1);
-    setDeclarationAccepted(false);
+    setAcceptedRules(false);
+    setAcceptedDataProcessing(false);
+    setConfirmedAccuracy(false);
     setFullName('');
     setBirthDate('');
+    setGender('male');
+    setBranch(SCOUT_BRANCHES[0].ar);
     setTroop('');
     setStage('');
+    setPatrol('');
     setPhone('');
     setWhatsapp('');
     setEmail('');
@@ -624,12 +818,18 @@ export function RegistrationForm({
     setSchoolName('');
     setGuardianName('');
     setGuardianPhone('');
+    setEmergencyContactName('');
+    setEmergencyContactPhone('');
     setTalent('');
     setPreviousOrganization('');
     setNationalId('');
     setPhotoPreview(null);
     setPhotoThumb(undefined);
     setPhotoError(null);
+    setNationalIdDoc(null);
+    setAdminDocuments([]);
+    setDocError(null);
+    setPreviewDoc(null);
     setErrors({});
     setDeclarationError(null);
     setSubmitError(null);
@@ -637,6 +837,14 @@ export function RegistrationForm({
     if (fileInputRef.current) fileInputRef.current.value = '';
     const el = document.getElementById('registration-section');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleCopySuccess = (key: string, value: string) => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(value).catch(() => {});
+    }
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -647,7 +855,8 @@ export function RegistrationForm({
     const payload = getPayload();
     const validation = validateRegistrationInput(
       { ...payload, stage: stage as ScoutStage },
-      lang
+      lang,
+      { requireConsents: true }
     );
 
     if (birthDate && (birthDate > todayIso || birthDate < '1930-01-01')) {
@@ -657,10 +866,15 @@ export function RegistrationForm({
           : 'Veuillez choisir une date de naissance valide.';
     }
 
-    if (Object.keys(validation).length > 0) {
+    const fieldErrorsWithoutConsents: ValidationErrors = { ...validation };
+    delete fieldErrorsWithoutConsents.acceptedRules;
+    delete fieldErrorsWithoutConsents.acceptedDataProcessing;
+    delete fieldErrorsWithoutConsents.confirmedAccuracy;
+
+    if (Object.keys(fieldErrorsWithoutConsents).length > 0) {
       setErrors(validation);
-      const firstInvalidStep = ([1, 2, 3] as Exclude<StepId, 4>[]).find((s) =>
-        STEP_FIELDS[s].some((k) => Boolean(validation[k]))
+      const firstInvalidStep = ([1, 2] as Exclude<StepId, 3 | 4>[]).find((s) =>
+        STEP_FIELDS[s].some((k) => Boolean(fieldErrorsWithoutConsents[k]))
       );
       if (firstInvalidStep) {
         setActiveStep(firstInvalidStep);
@@ -671,7 +885,7 @@ export function RegistrationForm({
           : 'Des champs obligatoires sont incomplets ou invalides. Veuillez corriger l’étape indiquée.'
       );
       setTimeout(() => {
-        const firstKey = Object.keys(validation)[0];
+        const firstKey = Object.keys(fieldErrorsWithoutConsents)[0];
         const fieldEl = document.getElementById(firstKey);
         if (fieldEl) {
           fieldEl.focus({ preventScroll: true });
@@ -681,19 +895,26 @@ export function RegistrationForm({
       return;
     }
 
-    if (!declarationAccepted) {
-      setDeclarationError(
+    if (!allConsentsAccepted) {
+      const msg =
         lang === 'ar'
-          ? 'يجب الموافقة على التصريح بالشرف قبل الإيداع النهائي للملف.'
-          : 'Vous devez accepter la déclaration sur l’honneur avant de déposer votre dossier.'
-      );
+          ? 'يجب الموافقة على البنود الثلاثة (النظام الداخلي، معالجة البيانات، وصحة المعلومات) قبل الإرسال.'
+          : 'Vous devez accepter les 3 engagements obligatoires avant de déposer votre dossier.';
+      setDeclarationError(msg);
+      setSubmitError(msg);
+      setTimeout(() => {
+        const consentsEl = document.getElementById('registration-consents-box');
+        if (consentsEl) {
+          consentsEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 40);
       return;
     }
 
     setErrors({});
     setSubmitting(true);
     try {
-      const created = await submitRegistration(payload);
+      const created = await submitRegistration(payload, lang);
       clearDraftStorage();
       setDraftNotice(false);
       setReceipt(created);
@@ -701,11 +922,55 @@ export function RegistrationForm({
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       console.error('Submit registration failed:', err);
-      setSubmitError(
-        lang === 'ar'
-          ? 'تعذر إيداع الملف حالياً. يرجى التحقق من الاتصال بالإنترنت والمحاولة مجدداً.'
-          : 'Impossible de déposer le dossier actuellement. Vérifiez votre connexion et réessayez.'
-      );
+      const apiErr =
+        typeof err === 'object' && err !== null
+          ? (err as { code?: unknown; status?: unknown; fields?: Record<string, string>; message?: unknown })
+          : {};
+      const errCode = typeof apiErr.code === 'string' ? apiErr.code : '';
+      const errStatus = typeof apiErr.status === 'number' ? apiErr.status : 0;
+
+      if (errCode === 'EMAIL_EXISTS' || errStatus === 409) {
+        setActiveStep(2);
+        setErrors((prev) => ({
+          ...prev,
+          email:
+            lang === 'ar'
+              ? 'هذا البريد الإلكتروني مسجل مسبقاً بطلب انخراط.'
+              : 'Cette adresse e-mail est déjà utilisée par une demande existante.',
+        }));
+        setSubmitError(
+          lang === 'ar'
+            ? 'يوجد طلب انخراط مسجل بنفس البريد الإلكتروني. يرجى تتبع طلبك أو استعمال بريد إلكتروني آخر.'
+            : 'Une demande existe déjà avec cette adresse e-mail. Suivez votre dossier ou utilisez un autre e-mail.'
+        );
+      } else if (errStatus === 413) {
+        setActiveStep(3);
+        setSubmitError(
+          lang === 'ar'
+            ? 'حجم الوثائق المرفقة كبير جداً. يرجى تقليل حجم الملفات أو عددها والمحاولة مجدداً.'
+            : 'La taille totale des pièces jointes est trop élevée. Veuillez réduire la taille des fichiers.'
+        );
+      } else if (errStatus === 400 && apiErr.fields && Object.keys(apiErr.fields).length > 0) {
+        const fieldMap = apiErr.fields as ValidationErrors;
+        setErrors(fieldMap);
+        const firstInvalidStep = ([1, 2] as Exclude<StepId, 3 | 4>[]).find((s) =>
+          STEP_FIELDS[s].some((k) => Boolean(fieldMap[k]))
+        );
+        if (firstInvalidStep) setActiveStep(firstInvalidStep);
+        const firstMsg = Object.values(fieldMap).find((v) => Boolean(v));
+        setSubmitError(
+          firstMsg ||
+            (lang === 'ar'
+              ? 'يرجى التحقق من البيانات المدخلة وإعادة المحاولة.'
+              : 'Veuillez vérifier les informations saisies.')
+        );
+      } else {
+        setSubmitError(
+          lang === 'ar'
+            ? 'تعذر إرسال الطلب حالياً. يرجى التحقق من الاتصال بالإنترنت والمحاولة مجدداً.'
+            : 'Impossible de déposer le dossier actuellement. Vérifiez votre connexion et réessayez.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -778,8 +1043,8 @@ export function RegistrationForm({
         {/* Official Competition / Recruitment Masthead Strip */}
         <div className="scout-card mb-4">
           <div className="scout-accent-bar" />
-          <div className="px-6 py-3.5 flex flex-row items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="w-11 h-11 rounded-full bg-[#F1F5F9] border border-[#CBD5E1] text-[#334155] flex items-center justify-center shrink-0">
                 <SolidUserPlusIcon className="w-5.5 h-5.5" />
               </div>
@@ -797,7 +1062,7 @@ export function RegistrationForm({
               </div>
             </div>
 
-            <div className="flex items-center justify-start gap-x-5 text-[12px]">
+            <div className="flex flex-wrap items-center justify-start gap-x-5 gap-y-2 text-[12px]">
               <div>
                 <span className="block text-[10.5px] text-[var(--scout-text-muted)] font-medium leading-none">
                   {lang === 'ar' ? 'مرجع الموسم' : 'Référence'}
@@ -824,6 +1089,14 @@ export function RegistrationForm({
                   {completedCount}/{totalRequired} ({progressPct}%)
                 </span>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowTutorial(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF2E8] hover:bg-[#FDE6D2] border border-[#FCD9B8] text-[#C4550B] font-extrabold px-3.5 py-2 text-[12px] whitespace-nowrap transition-colors cursor-pointer shrink-0"
+              >
+                <SolidFilmIcon className="w-3.5 h-3.5" />
+                <span>{lang === 'ar' ? 'شاهد الشرح بالدارجة' : 'Vidéo guide (Darija)'}</span>
+              </button>
             </div>
           </div>
           {/* Smooth progress strip along bottom of masthead */}
@@ -837,7 +1110,92 @@ export function RegistrationForm({
 
         {/* Complete Electronic Registration Form View (ready to download with all member data) */}
         {receipt ? (
-          <div className="max-w-3xl mx-auto">
+          <div className="max-w-3xl mx-auto space-y-4">
+            {/* Automatic Pending Member Account Notice */}
+            <div className="scout-card border-emerald-200 bg-white overflow-hidden">
+              <div className="bg-emerald-700 text-white px-5 py-3 flex items-center gap-2.5">
+                <CheckCircleIcon className="w-5 h-5 shrink-0" />
+                <div>
+                  <h3 className="font-[var(--font-display)] font-extrabold text-[15px] leading-tight">
+                    {lang === 'ar'
+                      ? 'تم تسجيل طلبك وإنشاء حسابك بنجاح (في انتظار التفعيل)'
+                      : 'Demande enregistrée & compte créé (en attente d’activation)'}
+                  </h3>
+                  <p className="text-[11.5px] text-emerald-100">
+                    {lang === 'ar'
+                      ? 'الحساب غير مفعّل بعد حتى تصادق إدارة المندوبية على ملفك.'
+                      : 'Votre compte reste inactif jusqu’à validation par l’administration.'}
+                  </p>
+                </div>
+              </div>
+              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="p-3.5 rounded-xl bg-[#F3F6FA] border border-[var(--scout-border)]">
+                  <p className="text-[11px] font-bold text-[#52657A]">
+                    {lang === 'ar' ? 'رمز التتبع الخاص بك' : 'Code de suivi'}
+                  </p>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <span className="font-mono font-extrabold text-[15px] text-[#073B70]" dir="ltr">
+                      {receipt.trackingCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopySuccess('code', receipt.trackingCode)}
+                      className="scout-btn scout-btn-outline min-h-[30px] px-2.5 text-[11px]"
+                    >
+                      <CopyIcon className="w-3.5 h-3.5" />
+                      <span>
+                        {copiedKey === 'code'
+                          ? lang === 'ar'
+                            ? 'تم النسخ'
+                            : 'Copié'
+                          : lang === 'ar'
+                          ? 'نسخ'
+                          : 'Copier'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {receipt.generatedUsername && (
+                  <div className="p-3.5 rounded-xl bg-[#FFF8F3] border border-[#F47721]/30">
+                    <p className="text-[11px] font-bold text-[#C4550B]">
+                      {lang === 'ar' ? 'اسم المستخدم المنشأ تلقائياً' : 'Nom d’utilisateur généré'}
+                    </p>
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="font-mono font-extrabold text-[15px] text-[#073B70]" dir="ltr">
+                        {receipt.generatedUsername}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopySuccess('user', receipt.generatedUsername!)}
+                        className="scout-btn scout-btn-outline min-h-[30px] px-2.5 text-[11px]"
+                      >
+                        <CopyIcon className="w-3.5 h-3.5" />
+                        <span>
+                          {copiedKey === 'user'
+                            ? lang === 'ar'
+                              ? 'تم النسخ'
+                              : 'Copié'
+                            : lang === 'ar'
+                            ? 'نسخ'
+                            : 'Copier'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="sm:col-span-2 flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 text-[12.5px] text-amber-900">
+                  <LockIcon className="w-4 h-4 text-[#C4550B] shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    {lang === 'ar'
+                      ? 'بعد قبول ملفك من طرف الإدارة، سيتم تزويدك برمز تفعيل مكوّن من 6 أرقام تدخله في تبويب «تفعيل الحساب» لتعيين كلمة المرور والولوج مباشرة إلى بوابة المنخرطين.'
+                      : 'Après approbation de votre dossier par la délégation, vous recevrez un code d’activation à 6 chiffres pour définir votre mot de passe.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <ReceiptCard
               lang={lang}
               mode="preview"
@@ -1298,12 +1656,16 @@ export function RegistrationForm({
                       </div>
                     </div>
 
-                    {/* Bottom Group: Scout Troop & Stage Affiliation */}
-                    <div className="scout-subcard">
+                    {/* Bottom Group: Scout Gender, Branch, Troop, Stage & Patrol */}
+                    <div className="scout-subcard space-y-3.5">
                       <div className="scout-subcard-title">
                         <span className="flex items-center gap-1.5">
                           <TentIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
-                          <span>{lang === 'ar' ? 'الانتماء الكشفي (الفوج والمرحلة)' : 'Affiliation scoute (Groupe & Branche)'}</span>
+                          <span>
+                            {lang === 'ar'
+                              ? 'الجنس والانتماء الكشفي (الفرع، الفوج، المرحلة والطليعة)'
+                              : 'Genre & Affiliation scoute'}
+                          </span>
                         </span>
                         {selectedStageMeta && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
@@ -1311,6 +1673,79 @@ export function RegistrationForm({
                             <span>{lang === 'ar' ? selectedStageMeta.ar : selectedStageMeta.fr}</span>
                           </span>
                         )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                        {/* Gender Selector */}
+                        <div>
+                          <span className="scout-label">
+                            <span>{lang === 'ar' ? 'الجنس' : 'Genre'}</span>
+                            <span className="text-red-600">*</span>
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {([
+                              { val: 'male' as const, ar: 'ذكر', fr: 'Masculin' },
+                              { val: 'female' as const, ar: 'أنثى', fr: 'Féminin' },
+                            ]).map((opt) => {
+                              const active = gender === opt.val;
+                              return (
+                                <button
+                                  key={opt.val}
+                                  type="button"
+                                  onClick={() => {
+                                    setGender(opt.val);
+                                    clearFieldError('gender');
+                                  }}
+                                  className={`min-h-[40px] rounded-lg border text-[12.5px] font-bold transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-[#073B70] border-[#073B70] text-white'
+                                      : 'bg-white border-[var(--scout-border)] text-[#243B53] hover:border-[#F47721]'
+                                  }`}
+                                >
+                                  {lang === 'ar' ? opt.ar : opt.fr}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Branch / Unit */}
+                        <div>
+                          {renderFieldLabel(
+                            'branch',
+                            BuildingIcon,
+                            lang === 'ar' ? 'الفرع / المندوبية' : 'Branche / Unité'
+                          )}
+                          <ScoutSelect
+                            id="branch"
+                            lang={lang}
+                            value={branch}
+                            onChange={(next) => setBranch(next)}
+                            options={branchOptions}
+                            placeholder={lang === 'ar' ? 'اختر الفرع...' : 'Choisir la branche...'}
+                          />
+                        </div>
+
+                        {/* Patrol / Group */}
+                        <div className="sm:col-span-2">
+                          {renderFieldLabel(
+                            'patrol',
+                            UsersIcon,
+                            lang === 'ar' ? 'الطليعة أو المجموعة' : 'Patrouille ou équipe'
+                          )}
+                          <input
+                            id="patrol"
+                            type="text"
+                            value={patrol}
+                            onChange={(e) => setPatrol(e.target.value)}
+                            placeholder={
+                              lang === 'ar'
+                                ? 'مثال: طليعة الصقر / مجموعة الأمل'
+                                : 'Ex : Patrouille Faucon'
+                            }
+                            className={inputBase(false)}
+                          />
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -1362,6 +1797,44 @@ export function RegistrationForm({
                             isValid={fieldValid.stage}
                           />
                           {errors.stage && renderFieldError(errors.stage)}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-[var(--scout-border-subtle)]">
+                        <div>
+                          {renderFieldLabel('educationLevel', GraduationCapIcon, t.labelEducation)}
+                          <ScoutCombobox
+                            id="educationLevel"
+                            lang={lang}
+                            value={educationLevel}
+                            onChange={(next) => {
+                              setEducationLevel(next);
+                              clearFieldError('educationLevel');
+                            }}
+                            options={educationSelectOptions}
+                            placeholder={
+                              lang === 'ar'
+                                ? 'اختر المستوى الدراسي أو اكتبه...'
+                                : 'Choisir le niveau scolaire...'
+                            }
+                            customPromptTitle={
+                              lang === 'ar' ? 'إضافة مستوى دراسي:' : 'Niveau personnalisé :'
+                            }
+                            allowCustom
+                            clearable
+                            showSearchIcon
+                          />
+                        </div>
+                        <div>
+                          {renderFieldLabel('schoolName', BuildingIcon, t.labelSchool)}
+                          <input
+                            id="schoolName"
+                            type="text"
+                            value={schoolName}
+                            onChange={(e) => setSchoolName(e.target.value)}
+                            placeholder={t.placeholderSchool}
+                            className={inputBase(false)}
+                          />
                         </div>
                       </div>
                     </div>
@@ -1646,85 +2119,8 @@ export function RegistrationForm({
                         </div>
                       </div>
                     </div>
-                  </div>
-                )}
 
-                {/* STEP 3: Education & Guardian */}
-                {activeStep === 3 && (
-                  <div className="scout-step-panel space-y-3.5">
-                    {/* Subcard 1: Education */}
-                    <div className="scout-subcard">
-                      <div className="scout-subcard-title">
-                        <span className="flex items-center gap-1.5">
-                          <GraduationCapIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
-                          <span>{t.sectionEducation}</span>
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        <div>
-                          {renderFieldLabel('educationLevel', GraduationCapIcon, t.labelEducation, {
-                            required: true,
-                            valid: fieldValid.educationLevel,
-                          })}
-                          <ScoutCombobox
-                            id="educationLevel"
-                            lang={lang}
-                            required
-                            value={educationLevel}
-                            onChange={(next) => {
-                              setEducationLevel(next);
-                              clearFieldError('educationLevel');
-                            }}
-                            onBlur={() => {
-                              if (educationLevel) validateSingleField('educationLevel');
-                            }}
-                            options={educationSelectOptions}
-                            placeholder={
-                              lang === 'ar'
-                                ? 'اختر المستوى الدراسي أو اكتبه...'
-                                : 'Choisir ou saisir le niveau scolaire...'
-                            }
-                            customPromptTitle={
-                              lang === 'ar' ? 'إضافة مستوى دراسي:' : 'Niveau personnalisé :'
-                            }
-                            hasError={Boolean(errors.educationLevel)}
-                            isValid={fieldValid.educationLevel}
-                            allowCustom
-                            clearable
-                            showSearchIcon
-                          />
-                          {errors.educationLevel ? (
-                            renderFieldError(errors.educationLevel)
-                          ) : (
-                            <p className="scout-field-hint">
-                              {lang === 'ar'
-                                ? 'اختر مستواك من القائمة المصنّفة أو اكتب تخصصك مباشرة'
-                                : 'Sélectionnez votre niveau ou saisissez-le directement'}
-                            </p>
-                          )}
-                        </div>
-
-                        <div>
-                          {renderFieldLabel('schoolName', BuildingIcon, t.labelSchool)}
-                          <input
-                            id="schoolName"
-                            type="text"
-                            value={schoolName}
-                            onChange={(e) => setSchoolName(e.target.value)}
-                            placeholder={t.placeholderSchool}
-                            className={inputBase(false)}
-                          />
-                          <p className="scout-field-hint">
-                            {lang === 'ar'
-                              ? 'اسم المدرسة، الإعدادية، الثانوية أو الكلية'
-                              : 'Nom de l’école, collège, lycée ou faculté'}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Subcard 2: Legal Guardian */}
+                    {/* Subcard 3: Guardian (for minors) & Emergency Contact */}
                     <div
                       className={`scout-subcard ${
                         calculatedAge !== null && calculatedAge < 18
@@ -1735,23 +2131,17 @@ export function RegistrationForm({
                       <div className="scout-subcard-title">
                         <span className="flex items-center gap-1.5">
                           <ShieldIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
-                          <span>{t.sectionGuardian}</span>
+                          <span>
+                            {lang === 'ar'
+                              ? 'ولي الأمر (للقاصرين) وجهة الاتصال للطوارئ'
+                              : 'Tuteur légal & Contact d’urgence'}
+                          </span>
                         </span>
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[9.5px] font-bold border ${
-                            calculatedAge !== null && calculatedAge < 18
-                              ? 'bg-[#FEF2E8] border-[#F47721]/40 text-[#C4550B]'
-                              : 'bg-white border-[var(--scout-border-subtle)] text-[var(--scout-text-muted)]'
-                          }`}
-                        >
-                          {calculatedAge !== null && calculatedAge < 18
-                            ? lang === 'ar'
-                              ? 'موصى به للقاصرين'
-                              : 'Recommandé (< 18 ans)'
-                            : lang === 'ar'
-                            ? 'اختياري'
-                            : 'Optionnel'}
-                        </span>
+                        {calculatedAge !== null && calculatedAge < 18 && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9.5px] font-bold border bg-[#FEF2E8] border-[#F47721]/40 text-[#C4550B]">
+                            {lang === 'ar' ? 'موصى به للقاصرين' : 'Recommandé (< 18 ans)'}
+                          </span>
+                        )}
                       </div>
 
                       {calculatedAge !== null && calculatedAge < 18 && (
@@ -1761,12 +2151,12 @@ export function RegistrationForm({
                           title={lang === 'ar' ? 'تنبيه لولي الأمر' : 'Information tuteur légal'}
                         >
                           {lang === 'ar'
-                            ? `سن المترشح (${calculatedAge} سنة): يُوصى بملء اسم ورقم هاتف ولي الأمر لتسهيل التواصل الإداري.`
-                            : `Âge du candidat (${calculatedAge} ans) : il est recommandé de renseigner les coordonnées du tuteur légal.`}
+                            ? `سن المترشح (${calculatedAge} سنة): يُرجى ملء اسم ورقم هاتف ولي الأمر لتسهيل التواصل الإداري.`
+                            : `Âge du candidat (${calculatedAge} ans) : veuillez renseigner les coordonnées du tuteur légal.`}
                         </ScoutAlert>
                       )}
 
-                      <div className="grid grid-cols-2 gap-3.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                         <div>
                           {renderFieldLabel('guardianName', UserIcon, t.labelGuardianName)}
                           <input
@@ -1799,7 +2189,318 @@ export function RegistrationForm({
                           />
                           {errors.guardianPhone && renderFieldError(errors.guardianPhone)}
                         </div>
+
+                        <div>
+                          {renderFieldLabel(
+                            'emergencyContactName',
+                            UsersIcon,
+                            lang === 'ar' ? 'اسم جهة الاتصال للطوارئ' : 'Nom du contact d’urgence'
+                          )}
+                          <input
+                            id="emergencyContactName"
+                            type="text"
+                            value={emergencyContactName}
+                            onChange={(e) => setEmergencyContactName(e.target.value)}
+                            placeholder={
+                              lang === 'ar' ? 'مثال: أحد الأقارب أو الولي' : 'Ex : Proche ou tuteur'
+                            }
+                            className={inputBase(false)}
+                          />
+                        </div>
+
+                        <div>
+                          {renderFieldLabel(
+                            'emergencyContactPhone',
+                            PhoneIcon,
+                            lang === 'ar' ? 'هاتف جهة الطوارئ' : 'Téléphone d’urgence'
+                          )}
+                          <input
+                            id="emergencyContactPhone"
+                            type="tel"
+                            inputMode="tel"
+                            dir="ltr"
+                            value={emergencyContactPhone}
+                            onChange={(e) => {
+                              setEmergencyContactPhone(e.target.value);
+                              clearFieldError('emergencyContactPhone');
+                            }}
+                            onBlur={() => {
+                              if (emergencyContactPhone) validateSingleField('emergencyContactPhone');
+                            }}
+                            placeholder="06 12 34 56 78"
+                            className={inputBase(Boolean(errors.emergencyContactPhone))}
+                          />
+                          {errors.emergencyContactPhone &&
+                            renderFieldError(errors.emergencyContactPhone)}
+                        </div>
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* STEP 3: Required Documents Upload & Inline Preview */}
+                {activeStep === 3 && (
+                  <div className="scout-step-panel space-y-3.5">
+                    <ScoutAlert
+                      variant="info"
+                      title={lang === 'ar' ? 'الوثائق المطلوبة' : 'Documents requis'}
+                    >
+                      {lang === 'ar'
+                        ? 'يمكنك إرفاق الصورة الشخصية ونسخة البطاقة الوطنية والوثائق الإدارية (JPG / PNG / WebP / PDF، حجم أقصى 700 كيلوبايت لكل ملف) مع إمكانية المعاينة قبل الإرسال.'
+                        : 'Téléversez votre photo, copie de CIN et pièces administratives (JPG/PNG/WebP/PDF, max 700 Ko par fichier) avec aperçu avant envoi.'}
+                    </ScoutAlert>
+
+                    {docError && (
+                      <ScoutAlert
+                        variant="error"
+                        onDismiss={() => setDocError(null)}
+                        dismissLabel={lang === 'ar' ? 'إغلاق' : 'Fermer'}
+                      >
+                        {docError}
+                      </ScoutAlert>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      {/* 1. Personal Photo (synced with Step 1) */}
+                      <div className="scout-subcard flex flex-col justify-between gap-3">
+                        <div className="scout-subcard-title">
+                          <span className="flex items-center gap-1.5">
+                            <CameraIcon className="w-3.5 h-3.5 text-[#F47721]" />
+                            <span>{lang === 'ar' ? 'الصورة الشخصية' : 'Photo d’identité'}</span>
+                          </span>
+                          <span className="text-[10px] font-bold text-[#52657A]">
+                            {photoPreview
+                              ? lang === 'ar'
+                                ? 'مرفقة ✓'
+                                : 'Ajoutée ✓'
+                              : lang === 'ar'
+                              ? 'اختياري'
+                              : 'Optionnel'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <div className="w-16 h-20 rounded-lg border border-[var(--scout-border)] bg-[#F3F6FA] overflow-hidden flex items-center justify-center shrink-0">
+                            {photoPreview ? (
+                              <img
+                                src={photoPreview}
+                                alt=""
+                                className="w-full h-full object-cover object-top"
+                              />
+                            ) : (
+                              <CameraIcon className="w-6 h-6 text-slate-400" />
+                            )}
+                          </div>
+                          <div className="space-y-2 flex-1 min-w-0">
+                            <p className="text-[12px] text-[#52657A] leading-snug">
+                              {lang === 'ar'
+                                ? 'تتم مزامنة هذه الصورة تلقائياً مع بطاقتك الرقمية.'
+                                : 'Synchronisée automatiquement avec votre carte digitale.'}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="scout-btn scout-btn-navy min-h-[34px] px-3 text-[11.5px]"
+                              >
+                                <UploadIcon className="w-3.5 h-3.5" />
+                                <span>
+                                  {photoPreview
+                                    ? lang === 'ar'
+                                      ? 'تغيير الصورة'
+                                      : 'Changer'
+                                    : lang === 'ar'
+                                    ? 'تحميل الصورة'
+                                    : 'Importer'}
+                                </span>
+                              </button>
+                              {photoPreview && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewDoc({
+                                      name: lang === 'ar' ? 'الصورة الشخصية' : 'Photo d’identité',
+                                      mimeType: 'image/jpeg',
+                                      dataUrl: photoPreview,
+                                    })
+                                  }
+                                  className="scout-btn scout-btn-outline min-h-[34px] px-2.5 text-[11.5px]"
+                                >
+                                  <EyeIcon className="w-3.5 h-3.5" />
+                                  <span>{lang === 'ar' ? 'معاينة' : 'Aperçu'}</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 2. National ID Copy */}
+                      <div className="scout-subcard flex flex-col justify-between gap-3">
+                        <div className="scout-subcard-title">
+                          <span className="flex items-center gap-1.5">
+                            <SolidDocumentIcon className="w-3.5 h-3.5 text-[#F47721]" />
+                            <span>
+                              {lang === 'ar'
+                                ? 'نسخة البطاقة الوطنية (عند الحاجة)'
+                                : 'Copie de la CIN (si applicable)'}
+                            </span>
+                          </span>
+                          <span className="text-[10px] font-bold text-[#52657A]">
+                            {nationalIdDoc
+                              ? lang === 'ar'
+                                ? 'مرفقة ✓'
+                                : 'Ajoutée ✓'
+                              : lang === 'ar'
+                              ? 'اختياري'
+                              : 'Optionnel'}
+                          </span>
+                        </div>
+                        <input
+                          ref={cinDocInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,application/pdf"
+                          onChange={handleNationalIdDocUpload}
+                          className="hidden"
+                        />
+                        {nationalIdDoc ? (
+                          <div className="p-2.5 rounded-lg bg-[#F8FAFC] border border-emerald-200 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <FileTextIcon className="w-5 h-5 text-emerald-700 shrink-0" />
+                              <span className="text-[12px] font-bold text-[#073B70] truncate">
+                                {nationalIdDoc.name}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewDoc(nationalIdDoc)}
+                                className="w-8 h-8 rounded-md border border-[var(--scout-border)] bg-white text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center cursor-pointer"
+                                title={lang === 'ar' ? 'معاينة' : 'Aperçu'}
+                              >
+                                <EyeIcon className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setNationalIdDoc(null)}
+                                className="w-8 h-8 rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                                title={lang === 'ar' ? 'حذف' : 'Supprimer'}
+                              >
+                                <TrashIcon className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => cinDocInputRef.current?.click()}
+                            className="w-full min-h-[76px] rounded-lg border-2 border-dashed border-[var(--scout-border)] hover:border-[#F47721] bg-[#FAFBFD] flex flex-col items-center justify-center gap-1 text-[12px] font-bold text-[#073B70] transition-colors cursor-pointer"
+                          >
+                            <UploadIcon className="w-4 h-4 text-[#F47721]" />
+                            <span>
+                              {lang === 'ar'
+                                ? 'اضغط لتحميل صورة أو PDF للبطاقة الوطنية'
+                                : 'Importer la copie CIN (Image ou PDF)'}
+                            </span>
+                            <span className="text-[10.5px] font-medium text-[#52657A]">
+                              JPG / PNG / WebP / PDF · ≤ 700 Ko
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 3. Administrative Documents (up to 4 files) */}
+                    <div className="scout-subcard space-y-3">
+                      <div className="scout-subcard-title">
+                        <span className="flex items-center gap-1.5">
+                          <FileTextIcon className="w-3.5 h-3.5 text-[#F47721]" />
+                          <span>
+                            {lang === 'ar'
+                              ? 'الوثائق الإدارية المطلوبة (شهادة مدرسية، إذن ولي الأمر، إلخ)'
+                              : 'Documents administratifs (certificat scolaire, autorisation, etc.)'}
+                          </span>
+                        </span>
+                        <span className="text-[10.5px] font-bold text-[#52657A] tabular-nums">
+                          {adminDocuments.length}/4
+                        </span>
+                      </div>
+
+                      <input
+                        ref={adminDocInputRef}
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        onChange={handleAdminDocsUpload}
+                        className="hidden"
+                      />
+
+                      {adminDocuments.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {adminDocuments.map((doc) => (
+                            <div
+                              key={doc.id}
+                              className="p-2.5 rounded-lg bg-[#F8FAFC] border border-[var(--scout-border)] flex items-center justify-between gap-2"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {doc.mimeType.startsWith('image/') ? (
+                                  <img
+                                    src={doc.dataUrl}
+                                    alt={doc.name}
+                                    className="w-9 h-9 rounded object-cover border border-[var(--scout-border)] shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-9 h-9 rounded bg-red-50 border border-red-200 text-red-700 flex items-center justify-center shrink-0">
+                                    <FileTextIcon className="w-4 h-4" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-[12px] font-bold text-[#073B70] truncate">
+                                    {doc.name}
+                                  </p>
+                                  <p className="text-[10.5px] text-[#52657A]" dir="ltr">
+                                    {doc.mimeType === 'application/pdf' ? 'PDF' : 'IMAGE'}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewDoc(doc)}
+                                  className="w-8 h-8 rounded-md border border-[var(--scout-border)] bg-white text-[#073B70] hover:bg-[#EAF2FA] flex items-center justify-center cursor-pointer"
+                                  title={lang === 'ar' ? 'معاينة' : 'Aperçu'}
+                                >
+                                  <EyeIcon className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAdminDocuments((prev) => prev.filter((d) => d.id !== doc.id))
+                                  }
+                                  className="w-8 h-8 rounded-md border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                                  title={lang === 'ar' ? 'حذف' : 'Supprimer'}
+                                >
+                                  <TrashIcon className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {adminDocuments.length < 4 && (
+                        <button
+                          type="button"
+                          onClick={() => adminDocInputRef.current?.click()}
+                          className="w-full min-h-[68px] rounded-lg border-2 border-dashed border-[var(--scout-border)] hover:border-[#F47721] bg-[#FAFBFD] flex items-center justify-center gap-2 text-[12.5px] font-bold text-[#073B70] transition-colors cursor-pointer"
+                        >
+                          <UploadIcon className="w-4 h-4 text-[#F47721]" />
+                          <span>
+                            {lang === 'ar'
+                              ? 'إضافة وثيقة إدارية (صورة أو PDF)'
+                              : 'Ajouter un document administratif'}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1995,12 +2696,12 @@ export function RegistrationForm({
                           </div>
                         </div>
 
-                        {/* Section 3: Education & Guardian */}
+                        {/* Section 3: Documents & Emergency */}
                         <div className="p-3.5">
                           <div className="flex items-center justify-between gap-2 mb-2">
                             <span className="inline-flex items-center gap-1.5 font-[var(--font-display)] font-bold text-[13px] text-[#073B70]">
-                              <GraduationCapIcon className="w-3.5 h-3.5 text-[#F47721]" />
-                              <span>{lang === 'ar' ? 'المسار الدراسي وولي الأمر' : 'Scolarité & Tuteur'}</span>
+                              <FileTextIcon className="w-3.5 h-3.5 text-[#F47721]" />
+                              <span>{lang === 'ar' ? 'الوثائق المرفقة والطوارئ' : 'Documents & Urgence'}</span>
                             </span>
                             <button
                               type="button"
@@ -2013,15 +2714,27 @@ export function RegistrationForm({
                           <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
                             <div className="min-w-0">
                               <span className="block text-[10px] font-semibold text-slate-500">
-                                {t.labelEducation}
+                                {lang === 'ar' ? 'الوثائق المرفقة' : 'Pièces jointes'}
                               </span>
-                              {renderSummaryValue(educationLevel, true)}
+                              <span className="font-bold text-[#073B70] tabular-nums">
+                                {attachedDocsCount}{' '}
+                                {lang === 'ar' ? 'ملف(ات)' : 'fichier(s)'}
+                              </span>
                             </div>
                             <div className="min-w-0">
                               <span className="block text-[10px] font-semibold text-slate-500">
-                                {t.labelSchool}
+                                {lang === 'ar' ? 'الجنس / الفرع' : 'Genre / Branche'}
                               </span>
-                              {renderSummaryValue(schoolName)}
+                              <span className="font-bold text-[#073B70]">
+                                {gender === 'female'
+                                  ? lang === 'ar'
+                                    ? 'أنثى'
+                                    : 'Féminin'
+                                  : lang === 'ar'
+                                  ? 'ذكر'
+                                  : 'Masculin'}{' '}
+                                · {branch}
+                              </span>
                             </div>
                             <div className="min-w-0">
                               <span className="block text-[10px] font-semibold text-slate-500">
@@ -2031,10 +2744,14 @@ export function RegistrationForm({
                             </div>
                             <div className="min-w-0">
                               <span className="block text-[10px] font-semibold text-slate-500">
-                                {t.labelGuardianPhone}
+                                {lang === 'ar' ? 'جهة الطوارئ' : 'Contact d’urgence'}
                               </span>
                               <span dir="ltr" className="inline-block">
-                                {renderSummaryValue(guardianPhone)}
+                                {renderSummaryValue(
+                                  [emergencyContactName, emergencyContactPhone]
+                                    .filter(Boolean)
+                                    .join(' - ')
+                                )}
                               </span>
                             </div>
                           </div>
@@ -2042,51 +2759,107 @@ export function RegistrationForm({
                       </div>
                     </div>
 
-                    {/* Official Sworn Declaration */}
+                    {/* Three Mandatory Explicit Consent Checkboxes */}
                     <div
-                      className={`rounded-xl border p-4 transition-colors ${
+                      id="registration-consents-box"
+                      className={`rounded-xl border p-4 space-y-3 transition-colors ${
                         declarationError
-                          ? 'bg-red-50 border-red-400'
-                          : declarationAccepted
-                          ? 'bg-emerald-50/75 border-emerald-300'
-                          : 'bg-[#F3F6FA] border-[var(--scout-border)] hover:border-[#073B70]/40'
+                          ? 'bg-red-50 border-red-400 ring-2 ring-red-200'
+                          : allConsentsAccepted
+                          ? 'bg-emerald-50/70 border-emerald-300'
+                          : 'bg-[#F3F6FA] border-[var(--scout-border)]'
                       }`}
                     >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-[var(--font-display)] font-extrabold text-[13.5px] text-[#073B70]">
+                          {lang === 'ar'
+                            ? 'الموافقات والتأكيدات الإلزامية قبل الإرسال:'
+                            : 'Consentements obligatoires avant l’envoi :'}
+                        </p>
+                        {!allConsentsAccepted && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAcceptedRules(true);
+                              setAcceptedDataProcessing(true);
+                              setConfirmedAccuracy(true);
+                              setDeclarationError(null);
+                              setSubmitError(null);
+                            }}
+                            className="text-[11.5px] font-extrabold text-[#C4550B] bg-[#FEF2E8] hover:bg-[#FDE6D2] border border-[#FCD9B8] rounded-full px-3 py-1 transition-colors cursor-pointer"
+                          >
+                            {lang === 'ar' ? 'الموافقة على الكل' : 'Tout accepter'}
+                          </button>
+                        )}
+                      </div>
+
                       <label className="flex items-start gap-2.5 cursor-pointer select-none">
                         <input
                           type="checkbox"
-                          checked={declarationAccepted}
+                          checked={acceptedRules}
                           onChange={(e) => {
-                            setDeclarationAccepted(e.target.checked);
+                            setAcceptedRules(e.target.checked);
                             setDeclarationError(null);
                           }}
-                          className="mt-0.5 w-4.5 h-4.5 accent-[#073B70] rounded shrink-0 cursor-pointer"
+                          className="mt-0.5 w-4 h-4 accent-[#073B70] rounded shrink-0 cursor-pointer"
                         />
-                        <div className="min-w-0">
-                          <span className="flex items-center gap-1.5 font-[var(--font-display)] font-bold text-[13.5px] text-[#073B70] mb-0.5">
-                            <span>
-                              {lang === 'ar'
-                                ? 'تصريح بالشرف والتزام'
-                                : 'Déclaration sur l’honneur'}
-                            </span>
-                            {declarationAccepted && (
-                              <CheckCircleIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                            )}
-                          </span>
-                          <span className="block text-[12.5px] text-[var(--scout-text-muted)] leading-relaxed">
-                            {lang === 'ar'
-                              ? 'أُصرّح بأن جميع المعلومات المُدلى بها في هذا الملف صحيحة ومطابقة للواقع، وأوافق على معالجتها من طرف إدارة مندوبية جمعة سحيم لمنظمة الكشاف الوطني لأغراض التسجيل والمتابعة.'
-                              : 'Je déclare sur l’honneur que l’ensemble des renseignements fournis dans ce dossier sont exacts et j’autorise leur traitement par la délégation de Jemaat Shaim à des fins d’inscription.'}
-                          </span>
-                        </div>
+                        <span className="text-[12.5px] font-semibold text-[#1E293B] leading-relaxed">
+                          {lang === 'ar'
+                            ? 'أوافق على النظام الداخلي والمبادئ الكشفية لمنظمة الكشاف الوطني — مندوبية جمعة سحيم.'
+                            : 'J’accepte le règlement intérieur et les principes scouts de l’OSN — Délégation Jemaat Shaim.'}
+                        </span>
                       </label>
-                      {declarationError && renderFieldError(declarationError, 'mt-2 ps-7')}
+
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={acceptedDataProcessing}
+                          onChange={(e) => {
+                            setAcceptedDataProcessing(e.target.checked);
+                            setDeclarationError(null);
+                          }}
+                          className="mt-0.5 w-4 h-4 accent-[#073B70] rounded shrink-0 cursor-pointer"
+                        />
+                        <span className="text-[12.5px] font-semibold text-[#1E293B] leading-relaxed">
+                          {lang === 'ar'
+                            ? 'أوافق على معالجة البيانات الشخصية والوثائق المرفقة لأغراض التسجيل والمتابعة الإدارية فقط.'
+                            : 'J’autorise le traitement de mes données personnelles et pièces jointes à des fins d’adhésion uniquement.'}
+                        </span>
+                      </label>
+
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={confirmedAccuracy}
+                          onChange={(e) => {
+                            setConfirmedAccuracy(e.target.checked);
+                            setDeclarationError(null);
+                          }}
+                          className="mt-0.5 w-4 h-4 accent-[#073B70] rounded shrink-0 cursor-pointer"
+                        />
+                        <span className="text-[12.5px] font-semibold text-[#1E293B] leading-relaxed">
+                          {lang === 'ar'
+                            ? 'أؤكد أن جميع المعلومات والوثائق المدخلة صحيحة ومطابقة للواقع وأتحمل مسؤولية ذلك.'
+                            : 'Je confirme l’exactitude de toutes les informations et pièces fournies dans ce formulaire.'}
+                        </span>
+                      </label>
+
+                      {declarationError && renderFieldError(declarationError, 'pt-1')}
                     </div>
                   </div>
                 )}
 
                 {/* Official Desktop Action Footer Bar */}
-                <div className="pt-3.5 border-t border-[var(--scout-border-subtle)]">
+                <div className="pt-3.5 border-t border-[var(--scout-border-subtle)] space-y-3">
+                  {submitError && activeStep === 4 && (
+                    <div
+                      role="alert"
+                      className="rounded-xl bg-red-50 border border-red-300 px-3.5 py-2.5 text-[12.5px] font-bold text-red-800 flex items-center gap-2"
+                    >
+                      <AlertCircleIcon className="w-4 h-4 text-red-600 shrink-0" />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
                   {activeStep > 1 ? (
                     <div className="flex items-center justify-between gap-3">
                       <button
@@ -2167,12 +2940,74 @@ export function RegistrationForm({
           </div>
         )}
 
-        {/* Documents Downloads & Registration Procedures directly below the Electronic Form (visible before & after confirmation message) */}
+        {/* Documents Downloads & Registration Procedures directly below the Electronic Form */}
         <RegistrationDocumentsSection
           lang={lang}
           seasonYear={seasonYear}
         />
       </div>
+
+      {/* Inline Document Preview Modal */}
+      {previewDoc &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setPreviewDoc(null)}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-3xl w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-[var(--scout-border)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 border-b border-[var(--scout-border-subtle)] bg-[#FAFBFD] flex items-center justify-between gap-2">
+                <p className="font-[var(--font-display)] font-bold text-[15px] text-[#073B70] truncate">
+                  {previewDoc.name}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(null)}
+                  aria-label={lang === 'ar' ? 'إغلاق المعاينة' : 'Fermer'}
+                  className="w-8 h-8 rounded-full border border-[var(--scout-border)] flex items-center justify-center text-[#52657A] hover:text-red-700 cursor-pointer shrink-0"
+                >
+                  <CloseIcon className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-auto p-4 bg-[#F3F6FA] flex items-center justify-center">
+                {previewDoc.mimeType.startsWith('image/') ? (
+                  <img
+                    src={previewDoc.dataUrl}
+                    alt={previewDoc.name}
+                    className="max-w-full max-h-[70dvh] rounded-lg shadow-sm object-contain"
+                  />
+                ) : (
+                  <object
+                    data={previewDoc.dataUrl}
+                    type="application/pdf"
+                    className="w-full h-[68dvh] rounded-lg border border-[var(--scout-border)] bg-white"
+                  >
+                    <p className="text-[13px] text-[#52657A] p-6 text-center">
+                      {lang === 'ar'
+                        ? 'معاينة PDF غير مدعومة في هذا المتصفح.'
+                        : 'Aperçu PDF indisponible dans ce navigateur.'}
+                    </p>
+                  </object>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+      {showTutorial &&
+        createPortal(
+          <RegistrationVideoTutorial
+            lang={lang}
+            mode="modal"
+            onClose={() => setShowTutorial(false)}
+          />,
+          document.body
+        )}
     </section>
   );
 }

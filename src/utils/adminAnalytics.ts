@@ -19,6 +19,7 @@ export interface ChartSlice {
 export interface RegistrationAnalytics {
   total: number;
   approved: number;
+  underReview: number;
   pending: number;
   rejected: number;
   approvalRate: number;
@@ -130,8 +131,9 @@ export function stageDisplayName(stageId: string, lang: Language): string {
 
 export function statusDisplayName(status: ApplicationStatus, lang: Language): string {
   if (status === 'approved') return lang === 'ar' ? 'مقبول' : 'Approuvé';
+  if (status === 'under_review') return lang === 'ar' ? 'قيد المراجعة' : 'En cours d’examen';
   if (status === 'rejected') return lang === 'ar' ? 'مرفوض' : 'Refusé';
-  return lang === 'ar' ? 'قيد المراجعة' : 'En attente';
+  return lang === 'ar' ? 'جديد' : 'Nouveau';
 }
 
 export function renderReplyTemplate(
@@ -169,6 +171,7 @@ export function computeRegistrationAnalytics(
 ): RegistrationAnalytics {
   const total = records.length;
   let approved = 0;
+  let underReview = 0;
   let pending = 0;
   let rejected = 0;
   let completeFiles = 0;
@@ -185,6 +188,7 @@ export function computeRegistrationAnalytics(
 
   for (const r of records) {
     if (r.status === 'approved') approved++;
+    else if (r.status === 'under_review') underReview++;
     else if (r.status === 'rejected') rejected++;
     else pending++;
 
@@ -207,9 +211,17 @@ export function computeRegistrationAnalytics(
       color: '#16A34A',
     },
     {
-      id: 'pending',
+      id: 'under_review',
       labelAr: 'قيد المراجعة',
-      labelFr: 'En attente',
+      labelFr: 'En examen',
+      count: underReview,
+      percentage: pct(underReview),
+      color: '#0284C7',
+    },
+    {
+      id: 'pending',
+      labelAr: 'جديد',
+      labelFr: 'Nouveau',
       count: pending,
       percentage: pct(pending),
       color: '#F47721',
@@ -257,6 +269,7 @@ export function computeRegistrationAnalytics(
   return {
     total,
     approved,
+    underReview,
     pending,
     rejected,
     approvalRate: pct(approved),
@@ -274,9 +287,10 @@ export function sortRegistrations(
 ): RegistrationRecord[] {
   const copy = [...records];
   const statusWeight: Record<ApplicationStatus, number> = {
-    approved: 0,
-    pending: 1,
-    rejected: 2,
+    pending: 0,
+    under_review: 1,
+    approved: 2,
+    rejected: 3,
   };
 
   copy.sort((a, b) => {

@@ -3,6 +3,7 @@ import {
   CloseIcon,
   DatabaseIcon,
   DownloadIcon,
+  EyeIcon,
   PencilIcon,
   PrinterIcon,
   RotateCcwIcon,
@@ -13,6 +14,7 @@ import {
   WhatsAppIcon,
   XCircleIcon,
 } from './ScoutIcons';
+import { AdminActivationModal, type ActivationCodeInfo } from './AdminActivationModal';
 import { ScoutAlert } from './ScoutAlert';
 import { ScoutToast, type ScoutToastMessage, type ScoutToastVariant } from './ScoutToast';
 import { onAuthStateChanged, type User } from '@firebase/auth';
@@ -24,8 +26,11 @@ import {
   adminLogoutSession,
   batchManageRegistrations,
   deleteRegistrationRecord,
+  fetchAdminActivityEnrollments,
   fetchAdminMemberAccounts,
+  fetchAdminProfileChangeRequests,
   fetchAllRegistrations,
+  getAdminSessionMeta,
   getAdminSessionUser,
   getMemberSessionInfo,
   isUnauthorizedError,
@@ -61,7 +66,9 @@ import {
   OSN_REPLY_TEMPLATES,
   computeRegistrationAnalytics,
   renderReplyTemplate,
+  statusDisplayName,
 } from '../utils/adminAnalytics';
+import { getRolePermissions, type StaffRole } from '../utils/rbac';
 import { AdminLoginScreen } from './AdminLoginScreen';
 import { ADMIN_NAV_ITEMS, AdminSidebar, type AdminTabId } from './AdminSidebar';
 import { AdminStageBadge } from './AdminStageBadge';
@@ -115,6 +122,14 @@ const AdminMemberAccountsTab = lazy(() =>
 const AdminMemberContentTab = lazy(() =>
   import('./AdminMemberContentTab').then((m) => ({ default: m.AdminMemberContentTab }))
 );
+const AdminRequestsTab = lazy(() =>
+  import('./AdminRequestsTab').then((m) => ({ default: m.AdminRequestsTab }))
+);
+const AdminApplicationDetailModal = lazy(() =>
+  import('./AdminApplicationDetailModal').then((m) => ({
+    default: m.AdminApplicationDetailModal,
+  }))
+);
 
 function AdminTabFallback({ lang }: { lang: Language }) {
   return (
@@ -162,12 +177,14 @@ export function AdminDashboard({
   const t = getTranslations(lang);
   const [user, setUser] = useState<User | null>(null);
   const [dbAdminUser, setDbAdminUser] = useState<string | null>(() => getAdminSessionUser());
+  const [adminRole, setAdminRole] = useState<StaffRole>(() => getAdminSessionMeta().role);
   const [memberUser, setMemberUser] = useState<{
     username: string;
     trackingCode: string;
     fullName: string;
   } | null>(() => getMemberSessionInfo());
   const [memberPendingCount, setMemberPendingCount] = useState(0);
+  const [requestsPendingCount, setRequestsPendingCount] = useState(0);
   const [authReady, setAuthReady] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTabId>('registrations');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -209,6 +226,8 @@ export function AdminDashboard({
   const [registrations, setRegistrations] = useState<RegistrationRecord[]>([]);
   const [notesByCode, setNotesByCode] = useState<Record<string, string>>({});
   const [replyModalReg, setReplyModalReg] = useState<RegistrationRecord | null>(null);
+  const [detailModalReg, setDetailModalReg] = useState<RegistrationRecord | null>(null);
+  const [activationLinkModal, setActivationLinkModal] = useState<ActivationCodeInfo | null>(null);
   const [autoSyncCounters, setAutoSyncCounters] = useState(true);
   const [previewReceipt, setPreviewReceipt] = useState<RegistrationRecord | null>(null);
   const [confirmDeleteMember, setConfirmDeleteMember] = useState<RegistrationRecord | null>(null);
@@ -295,18 +314,26 @@ export function AdminDashboard({
     user && user.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
   const isAdminUser = Boolean(dbAdminUser || isFirebaseAdmin);
+  const effectiveRole: StaffRole = isFirebaseAdmin && !dbAdminUser ? 'general_director' : adminRole;
+  const permissions = useMemo(() => getRolePermissions(effectiveRole), [effectiveRole]);
 
   const loadAdminData = async () => {
     if (!isAdminUser) return;
     setBusy(true);
     try {
-      const [regs, accounts] = await Promise.all([
+      const [regs, accounts, changeReqs, enrollments] = await Promise.all([
         fetchAllRegistrations(),
-        fetchAdminMemberAccounts().catch(() => []),
+        permissions.canManageMemberAccounts ? fetchAdminMemberAccounts().catch(() => []) : Promise.resolve([]),
+        permissions.canManageRequests ? fetchAdminProfileChangeRequests().catch(() => []) : Promise.resolve([]),
+        permissions.canManageRequests ? fetchAdminActivityEnrollments().catch(() => []) : Promise.resolve([]),
       ]);
       setRegistrations(regs);
       setMemberPendingCount(
         accounts.filter((a) => a.status === 'pending' || a.passwordResetRequested).length
+      );
+      setRequestsPendingCount(
+        changeReqs.filter((r) => r.status === 'pending').length +
+          enrollments.filter((e) => e.status === 'pending').length
       );
     } catch (err) {
       if (isUnauthorizedError(err)) {
@@ -334,7 +361,9 @@ export function AdminDashboard({
   const handleSignOut = async () => {
     await adminLogoutSession();
     setDbAdminUser(null);
+    setAdminRole('general_director');
     setMemberPendingCount(0);
+    setRequestsPendingCount(0);
     if (user) {
       await signOutUser().catch(() => {});
     }
@@ -400,16 +429,18 @@ export function AdminDashboard({
   };
 
   const handleUpdateStatus = async (reg: RegistrationRecord, nextStatus: ApplicationStatus) => {
+    if (nextStatus === 'rejected') {
+      setDetailModalReg(reg);
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
       const note = notesByCode[reg.trackingCode] ?? reg.adminNote ?? '';
-      await updateRegistrationStatus(reg.trackingCode, nextStatus, note);
+      const res = await updateRegistrationStatus(reg.trackingCode, nextStatus, note);
 
       setRegistrations((prev) =>
-        prev.map((r) =>
-          r.trackingCode === reg.trackingCode ? { ...r, status: nextStatus, adminNote: note } : r
-        )
+        prev.map((r) => (r.trackingCode === reg.trackingCode ? res.record : r))
       );
 
       if (autoSyncCounters) {
@@ -420,11 +451,24 @@ export function AdminDashboard({
         }
       }
 
+      if (res.activationCode && res.memberUsername) {
+        setActivationLinkModal({
+          username: res.memberUsername,
+          activationCode: res.activationCode,
+          fullName: res.record.fullName,
+          trackingCode: res.record.trackingCode,
+          phone: res.record.phone,
+          whatsapp: res.record.whatsapp,
+          troop: res.record.troop,
+          expiresAtMs: res.activationExpiresAtMs,
+        });
+      }
+
       notify(
         isAr
           ? 'تم تحديث حالة الطلب وتزامن العداد بنجاح.'
           : 'Statut mis à jour et compteur synchronisé.',
-        nextStatus === 'rejected' ? 'warning' : 'success'
+        'success'
       );
     } catch (err) {
       if (isUnauthorizedError(err)) {
@@ -628,6 +672,7 @@ export function AdminDashboard({
         onLoginSuccess={(username) => {
           setSessionExpiredNotice(null);
           setDbAdminUser(username);
+          setAdminRole(getAdminSessionMeta().role);
         }}
         onMemberLoginSuccess={(info) => {
           setSessionExpiredNotice(null);
@@ -682,6 +727,8 @@ export function AdminDashboard({
         pendingCount={analytics.pending}
         approvedCount={analytics.approved}
         memberPendingCount={memberPendingCount}
+        requestsPendingCount={requestsPendingCount}
+        adminRole={effectiveRole}
         onSignOut={handleSignOut}
       />
 
@@ -722,15 +769,17 @@ export function AdminDashboard({
               <RotateCcwIcon className={`w-4 h-4 text-[#073B70] shrink-0 ${busy ? 'animate-spin' : ''}`} />
               <span>{isAr ? 'تحديث' : 'Actualiser'}</span>
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleSeed}
-              className="scout-btn scout-btn-outline min-h-[38px] px-3 text-[12.5px] inline-flex"
-            >
-              <DatabaseIcon className="w-4 h-4 text-[#F47721] shrink-0" />
-              <span>{t.seedDefaults}</span>
-            </button>
+            {permissions.canManageSiteSettings && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSeed}
+                className="scout-btn scout-btn-outline min-h-[38px] px-3 text-[12.5px] inline-flex"
+              >
+                <DatabaseIcon className="w-4 h-4 text-[#F47721] shrink-0" />
+                <span>{t.seedDefaults}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -808,10 +857,11 @@ export function AdminDashboard({
                   <select
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value as 'all' | ApplicationStatus)}
-                    className="scout-input w-[145px] shrink-0"
+                    className="scout-input w-[155px] shrink-0"
                   >
                     <option value="all">{isAr ? 'كل الحالات' : 'Tous les statuts'}</option>
                     <option value="pending">{t.statusPending}</option>
+                    <option value="under_review">{isAr ? 'قيد المراجعة' : 'En révision'}</option>
                     <option value="approved">{t.statusApproved}</option>
                     <option value="rejected">{t.statusRejected}</option>
                   </select>
@@ -848,6 +898,36 @@ export function AdminDashboard({
                     <DownloadIcon className="w-4 h-4 shrink-0" />
                     <span>{isAr ? 'تصدير CSV' : 'Exporter CSV'}</span>
                   </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: isAr ? 'الكل' : 'Tous', count: analytics.total },
+                      { id: 'pending', label: isAr ? 'في الانتظار' : 'En attente', count: analytics.pending },
+                      { id: 'under_review', label: isAr ? 'قيد المراجعة' : 'En révision', count: analytics.underReview },
+                      { id: 'approved', label: isAr ? 'مقبول' : 'Approuvés', count: analytics.approved },
+                      { id: 'rejected', label: isAr ? 'مرفوض' : 'Refusés', count: analytics.rejected },
+                    ] as const
+                  ).map((pill) => {
+                    const active = statusFilter === pill.id;
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => setStatusFilter(pill.id)}
+                        className={`min-h-[32px] px-3 rounded-lg text-[12px] font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#073B70] text-white border-[#073B70]'
+                            : 'bg-[#FAFBFD] text-[#243B53] border-[var(--scout-border)] hover:bg-[#EAF2FA]'
+                        }`}
+                      >
+                        <span>{pill.label}</span>
+                        <span className={`tabular-nums text-[11px] ${active ? 'text-[#FB923C]' : 'text-[#64748B]'}`}>
+                          {pill.count}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--scout-border-subtle)]">
@@ -893,7 +973,7 @@ export function AdminDashboard({
                     )}
                   </div>
 
-                  {selectedCodes.length > 0 && (
+                  {selectedCodes.length > 0 && permissions.canApproveRegistrations && (
                     <div
                       data-testid="admin-batch-bar"
                       className="flex flex-wrap items-center gap-2"
@@ -921,15 +1001,17 @@ export function AdminDashboard({
                         <XCircleIcon className="w-3.5 h-3.5 shrink-0" />
                         <span>{isAr ? 'رفض المحدد' : 'Refuser'}</span>
                       </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setConfirmBatchDelete(true)}
-                        className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[34px] px-3 text-[12px]"
-                      >
-                        <TrashIcon className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isAr ? 'حذف المحدد' : 'Supprimer'}</span>
-                      </button>
+                      {permissions.canDeleteRegistrations && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmBatchDelete(true)}
+                          className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[34px] px-3 text-[12px]"
+                        >
+                          <TrashIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isAr ? 'حذف المحدد' : 'Supprimer'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={busy}
@@ -1128,16 +1210,14 @@ export function AdminDashboard({
                                   className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-extrabold ${
                                     reg.status === 'approved'
                                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : reg.status === 'under_review'
+                                      ? 'bg-blue-50 text-blue-700 border-blue-200'
                                       : reg.status === 'rejected'
                                       ? 'bg-red-50 text-red-700 border-red-200'
                                       : 'bg-amber-50 text-[#C4550B] border-amber-200'
                                   }`}
                                 >
-                                  {reg.status === 'approved'
-                                    ? t.statusApproved
-                                    : reg.status === 'rejected'
-                                    ? t.statusRejected
-                                    : t.statusPending}
+                                  {statusDisplayName(reg.status, lang)}
                                 </span>
                               </td>
                               <td className="px-3 py-2.5 border-e border-[#E2E8F0] max-w-[230px]">
@@ -1163,24 +1243,37 @@ export function AdminDashboard({
                                 <div className="flex items-center justify-center gap-1 whitespace-nowrap">
                                   <button
                                     type="button"
-                                    disabled={busy}
-                                    onClick={() => handleUpdateStatus(reg, 'approved')}
-                                    title={t.statusApproved}
-                                    aria-label={`${t.statusApproved} ${reg.fullName}`}
-                                    className="w-8 h-8 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors cursor-pointer"
+                                    onClick={() => setDetailModalReg(reg)}
+                                    title={isAr ? 'عرض الملف الكامل والوثائق' : 'Voir le dossier complet'}
+                                    aria-label={isAr ? 'عرض الملف الكامل' : 'Voir le dossier'}
+                                    className="w-8 h-8 rounded-md bg-[#073B70]/10 border border-[#073B70]/20 text-[#073B70] hover:bg-[#073B70] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
                                   >
-                                    <CheckCircleIcon className="w-4 h-4" />
+                                    <EyeIcon className="w-4 h-4" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => handleUpdateStatus(reg, 'rejected')}
-                                    title={t.statusRejected}
-                                    aria-label={`${t.statusRejected} ${reg.fullName}`}
-                                    className="w-8 h-8 rounded-md bg-amber-600 hover:bg-amber-700 text-white flex items-center justify-center transition-colors cursor-pointer"
-                                  >
-                                    <XCircleIcon className="w-4 h-4" />
-                                  </button>
+                                  {!permissions.isReadOnly && permissions.canApproveRegistrations && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => handleUpdateStatus(reg, 'approved')}
+                                        title={t.statusApproved}
+                                        aria-label={`${t.statusApproved} ${reg.fullName}`}
+                                        className="w-8 h-8 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors cursor-pointer"
+                                      >
+                                        <CheckCircleIcon className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => setDetailModalReg(reg)}
+                                        title={t.statusRejected}
+                                        aria-label={`${t.statusRejected} ${reg.fullName}`}
+                                        className="w-8 h-8 rounded-md bg-amber-600 hover:bg-amber-700 text-white flex items-center justify-center transition-colors cursor-pointer"
+                                      >
+                                        <XCircleIcon className="w-4 h-4" />
+                                      </button>
+                                    </>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => setPreviewReceipt(reg)}
@@ -1200,17 +1293,19 @@ export function AdminDashboard({
                                   >
                                     <WhatsAppIcon className="w-3.5 h-3.5" />
                                   </a>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    data-testid={`delete-member-${reg.trackingCode}`}
-                                    onClick={() => setConfirmDeleteMember(reg)}
-                                    title={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
-                                    aria-label={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
-                                    className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer"
-                                  >
-                                    <TrashIcon className="w-3.5 h-3.5" />
-                                  </button>
+                                  {permissions.canDeleteRegistrations && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      data-testid={`delete-member-${reg.trackingCode}`}
+                                      onClick={() => setConfirmDeleteMember(reg)}
+                                      title={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
+                                      aria-label={isAr ? 'حذف المنخرط' : 'Supprimer l’adhérent'}
+                                      className="w-8 h-8 rounded-md bg-red-50 border border-red-200 text-red-700 hover:bg-red-100 flex items-center justify-center transition-colors cursor-pointer"
+                                    >
+                                      <TrashIcon className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -1266,10 +1361,11 @@ export function AdminDashboard({
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as 'all' | ApplicationStatus)}
-                  className="scout-input w-[145px] shrink-0"
+                  className="scout-input w-[155px] shrink-0"
                 >
                   <option value="all">{isAr ? 'كل الحالات' : 'Tous les statuts'}</option>
                   <option value="pending">{t.statusPending}</option>
+                  <option value="under_review">{isAr ? 'قيد المراجعة' : 'En révision'}</option>
                   <option value="approved">{t.statusApproved}</option>
                   <option value="rejected">{t.statusRejected}</option>
                 </select>
@@ -1306,33 +1402,39 @@ export function AdminDashboard({
                       : `${selectedCodes.length} adhérent(s) sélectionné(s)`}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleBatchAction('approve')}
-                      className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[34px] px-3 text-[12px]"
-                    >
-                      <CheckCircleIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? 'قبول المحدد' : 'Approuver'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => handleBatchAction('reject')}
-                      className="scout-btn bg-amber-600 hover:bg-amber-700 text-white min-h-[34px] px-3 text-[12px]"
-                    >
-                      <XCircleIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? 'رفض المحدد' : 'Refuser'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setConfirmBatchDelete(true)}
-                      className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[34px] px-3 text-[12px]"
-                    >
-                      <TrashIcon className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? 'حذف المحدد' : 'Supprimer'}</span>
-                    </button>
+                    {permissions.canApproveRegistrations && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleBatchAction('approve')}
+                          className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[34px] px-3 text-[12px]"
+                        >
+                          <CheckCircleIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isAr ? 'قبول المحدد' : 'Approuver'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleBatchAction('reject')}
+                          className="scout-btn bg-amber-600 hover:bg-amber-700 text-white min-h-[34px] px-3 text-[12px]"
+                        >
+                          <XCircleIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isAr ? 'رفض المحدد' : 'Refuser'}</span>
+                        </button>
+                      </>
+                    )}
+                    {permissions.canDeleteRegistrations && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmBatchDelete(true)}
+                        className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[34px] px-3 text-[12px]"
+                      >
+                        <TrashIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'حذف المحدد' : 'Supprimer'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy}
@@ -1361,12 +1463,26 @@ export function AdminDashboard({
             </div>
           )}
 
-          {/* 3a. Member Accounts & Password Requests Approval Tab */}
+          {/* 3a. Requests & Documents Tab */}
+          {activeTab === 'requests' && (
+            <Suspense fallback={<AdminTabFallback lang={lang} />}>
+              <AdminRequestsTab
+                lang={lang}
+                registrations={registrations}
+                permissions={permissions}
+                onPendingCountChange={setRequestsPendingCount}
+                onNotify={notify}
+              />
+            </Suspense>
+          )}
+
+          {/* 3b. Member Accounts & Password Requests Approval Tab */}
           {activeTab === 'member-accounts' && (
             <Suspense fallback={<AdminTabFallback lang={lang} />}>
               <AdminMemberAccountsTab
                 lang={lang}
                 registrations={registrations}
+                canMutate={!permissions.isReadOnly && permissions.canManageMemberAccounts}
                 onPendingCountChange={setMemberPendingCount}
                 onNotify={notify}
               />
@@ -1464,6 +1580,7 @@ export function AdminDashboard({
                 siteImages={siteImages}
                 opinionsSummary={opinionsSummary}
                 dbAdminUser={dbAdminUser}
+                adminRole={effectiveRole}
                 onStatsUpdated={onStatsUpdated}
                 onSettingsUpdated={onSettingsUpdated}
                 onSiteImagesUpdated={onSiteImagesUpdated}
@@ -1770,49 +1887,109 @@ export function AdminDashboard({
                 >
                   {isAr ? 'إغلاق' : 'Fermer'}
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    const target = replyModalReg;
-                    await handleUpdateStatus(target, target.status);
-                    setReplyModalReg(null);
-                  }}
-                  className="scout-btn scout-btn-navy min-h-[38px] px-4 text-[12.5px]"
-                >
-                  {isAr ? 'حفظ الملاحظة' : 'Enregistrer la note'}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    const target = replyModalReg;
-                    await handleUpdateStatus(target, 'approved');
-                    setReplyModalReg(null);
-                  }}
-                  className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[38px] px-4 text-[12.5px]"
-                >
-                  <CheckCircleIcon className="w-4 h-4 shrink-0" />
-                  <span>{isAr ? 'حفظ وقبول' : 'Approuver'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    const target = replyModalReg;
-                    await handleUpdateStatus(target, 'rejected');
-                    setReplyModalReg(null);
-                  }}
-                  className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[38px] px-4 text-[12.5px]"
-                >
-                  <XCircleIcon className="w-4 h-4 shrink-0" />
-                  <span>{isAr ? 'حفظ ورفض' : 'Refuser'}</span>
-                </button>
+                {permissions.canApproveRegistrations && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        const target = replyModalReg;
+                        await handleUpdateStatus(target, target.status);
+                        setReplyModalReg(null);
+                      }}
+                      className="scout-btn scout-btn-navy min-h-[38px] px-4 text-[12.5px]"
+                    >
+                      {isAr ? 'حفظ الملاحظة' : 'Enregistrer la note'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        const target = replyModalReg;
+                        await handleUpdateStatus(target, 'approved');
+                        setReplyModalReg(null);
+                      }}
+                      className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white min-h-[38px] px-4 text-[12.5px]"
+                    >
+                      <CheckCircleIcon className="w-4 h-4 shrink-0" />
+                      <span>{isAr ? 'حفظ وقبول' : 'Approuver'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        const target = replyModalReg;
+                        setReplyModalReg(null);
+                        setDetailModalReg(target);
+                      }}
+                      className="scout-btn bg-red-600 hover:bg-red-700 text-white min-h-[38px] px-4 text-[12.5px]"
+                    >
+                      <XCircleIcon className="w-4 h-4 shrink-0" />
+                      <span>{isAr ? 'رفض مع السبب' : 'Refuser (motif requis)'}</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>,
           document.body
         )}
+
+      {/* Full Application Detail & Review Modal */}
+      {detailModalReg && (
+        <Suspense fallback={null}>
+          <AdminApplicationDetailModal
+            lang={lang}
+            registration={detailModalReg}
+            permissions={permissions}
+            busy={busy}
+            onClose={() => setDetailModalReg(null)}
+            onDetailsSaved={(updated) => {
+              setRegistrations((prev) =>
+                prev.map((r) => (r.trackingCode === updated.trackingCode ? updated : r))
+              );
+              setDetailModalReg(updated);
+              notify(isAr ? 'تم حفظ تعديلات الملف بنجاح.' : 'Dossier mis à jour.', 'success');
+            }}
+            onStatusUpdated={async (updated, activationInfo) => {
+              const prevStatus = detailModalReg.status;
+              setRegistrations((prev) =>
+                prev.map((r) => (r.trackingCode === updated.trackingCode ? updated : r))
+              );
+              setDetailModalReg(updated);
+              if (autoSyncCounters && prevStatus !== updated.status) {
+                const nextStats = applyStatusToStats(stats, prevStatus, updated.status);
+                if (nextStats.membersCount !== stats.membersCount) {
+                  await saveDelegationStats(nextStats).catch(() => {});
+                  onStatsUpdated(nextStats);
+                }
+              }
+              if (activationInfo) {
+                setActivationLinkModal(activationInfo);
+              }
+              notify(
+                isAr ? 'تم تحديث حالة الطلب بنجاح.' : 'Statut mis à jour.',
+                updated.status === 'rejected' ? 'warning' : 'success'
+              );
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* 6-Digit Activation Code & Direct Activation Modal */}
+      {activationLinkModal && (
+        <AdminActivationModal
+          lang={lang}
+          info={activationLinkModal}
+          onClose={() => setActivationLinkModal(null)}
+          onPasswordSetDirectly={() => {
+            notify(
+              isAr ? 'تم تفعيل حساب المنخرط وتعيين كلمة المرور بنجاح.' : 'Compte activé avec succès.',
+              'success'
+            );
+          }}
+        />
+      )}
 
       {/* Floating OSN Toast Notifications */}
       <ScoutToast

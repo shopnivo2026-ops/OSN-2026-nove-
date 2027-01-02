@@ -8,6 +8,13 @@ export function normalizeAdminUsername(value: unknown): string {
   return stripInvisibleMarks(String(value ?? '')).trim().toLowerCase();
 }
 
+export function normalizeActivationCodeInput(value: unknown): string {
+  const cleaned = stripInvisibleMarks(String(value ?? ''))
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+  return cleaned.replace(/[\s\-_]+/g, '').trim();
+}
+
 export type SetupPasswordValidationCode =
   | 'INVALID_USERNAME'
   | 'PASSWORD_TOO_SHORT'

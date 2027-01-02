@@ -12,7 +12,9 @@ export type PageView =
 
 export type ScoutStage = 'baraem' | 'ashbal' | 'kashaf' | 'motaqadem' | 'jawwala' | 'qada';
 
-export type ApplicationStatus = 'pending' | 'approved' | 'rejected';
+export type ApplicationStatus = 'pending' | 'under_review' | 'approved' | 'rejected';
+
+export type Gender = 'male' | 'female';
 
 export type ActivityCategory = 'camp' | 'community' | 'training' | 'cultural';
 
@@ -24,11 +26,23 @@ export interface DelegationStats {
   seasonYear: string;
 }
 
+export interface RegistrationDocumentItem {
+  id: string;
+  kind: 'national_id' | 'administrative' | 'other';
+  name: string;
+  mimeType: string;
+  dataUrl: string;
+  uploadedAtMs: number;
+}
+
 export interface RegistrationPayload {
   fullName: string;
   birthDate: string;
+  gender?: Gender;
+  branch?: string;
   troop: string;
   stage: ScoutStage;
+  patrol?: string;
   phone: string;
   whatsapp?: string;
   email: string;
@@ -38,11 +52,19 @@ export interface RegistrationPayload {
   schoolName?: string;
   guardianName?: string;
   guardianPhone?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
   talent?: string;
   previousOrganization?: string;
   nationalId?: string;
   hasPhoto: boolean;
   photoDataUrl?: string;
+  nationalIdDocDataUrl?: string;
+  adminDocDataUrl?: string;
+  documents?: RegistrationDocumentItem[];
+  acceptedRules?: boolean;
+  acceptedDataProcessing?: boolean;
+  confirmedAccuracy?: boolean;
 }
 
 export interface DelegationSettings {
@@ -64,6 +86,9 @@ export interface RegistrationRecord extends RegistrationPayload {
   trackingCode: string;
   status: ApplicationStatus;
   adminNote?: string;
+  rejectionReason?: string;
+  reviewedBy?: string;
+  reviewedAtMs?: number;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -72,8 +97,11 @@ export interface TrackingStatusRecord {
   trackingCode: string;
   displayName: string;
   fullName?: string;
+  gender?: Gender;
+  branch?: string;
   troop: string;
   stage: ScoutStage;
+  patrol?: string;
   city?: string;
   birthDate?: string;
   phone?: string;
@@ -84,13 +112,24 @@ export interface TrackingStatusRecord {
   schoolName?: string;
   guardianName?: string;
   guardianPhone?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
   talent?: string;
   previousOrganization?: string;
   nationalId?: string;
   hasPhoto?: boolean;
   photoDataUrl?: string;
+  nationalIdDocDataUrl?: string;
+  adminDocDataUrl?: string;
+  documents?: RegistrationDocumentItem[];
+  acceptedRules?: boolean;
+  acceptedDataProcessing?: boolean;
+  confirmedAccuracy?: boolean;
   status: ApplicationStatus;
   adminNote?: string;
+  rejectionReason?: string;
+  reviewedBy?: string;
+  reviewedAtMs?: number;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -176,15 +215,128 @@ export interface MemberAccountSummary {
   fullName: string;
   troop: string;
   stage: ScoutStage;
+  branch?: string;
   phone: string;
   email: string;
   registrationStatus: ApplicationStatus;
   status: MemberAccountStatus;
   isActive: boolean;
+  mustSetPassword?: boolean;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
   passwordResetRequested: boolean;
   adminNote?: string;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export type StaffRoleType =
+  | 'general_director'
+  | 'delegation_manager'
+  | 'branch_manager'
+  | 'leader';
+
+export interface StaffAccountSummary {
+  username: string;
+  role: StaffRoleType;
+  fullName: string;
+  email: string;
+  scopeBranch: string;
+  scopeTroop: string;
+  updatedAtMs: number;
+}
+
+export interface MemberNotificationRecord {
+  id: number;
+  trackingCode: string;
+  type: string;
+  titleAr: string;
+  titleFr: string;
+  bodyAr: string;
+  bodyFr: string;
+  isRead: boolean;
+  createdAtMs: number;
+}
+
+export type EnrollmentStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ActivityEnrollmentRecord {
+  id: number;
+  activityId: number;
+  activityTitleAr?: string;
+  activityTitleFr?: string;
+  activityDate?: string;
+  trackingCode: string;
+  memberName: string;
+  note: string;
+  status: EnrollmentStatus;
+  adminNote: string;
+  reviewedBy?: string;
+  reviewedAtMs?: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type SensitiveProfileField =
+  | 'fullName'
+  | 'birthDate'
+  | 'nationalId'
+  | 'branch'
+  | 'troop'
+  | 'stage'
+  | 'patrol';
+
+export const SENSITIVE_PROFILE_FIELDS: {
+  key: SensitiveProfileField;
+  ar: string;
+  fr: string;
+}[] = [
+  { key: 'fullName', ar: 'الاسم الكامل', fr: 'Nom complet' },
+  { key: 'birthDate', ar: 'تاريخ الازدياد', fr: 'Date de naissance' },
+  { key: 'nationalId', ar: 'رقم البطاقة الوطنية', fr: 'N° CIN' },
+  { key: 'branch', ar: 'الفرع / المندوبية', fr: 'Branche / Délégation' },
+  { key: 'troop', ar: 'الفوج الكشفي', fr: 'Groupe scout' },
+  { key: 'stage', ar: 'المرحلة الكشفية', fr: 'Branche d’âge' },
+  { key: 'patrol', ar: 'الطليعة أو المجموعة', fr: 'Patrouille / Équipe' },
+];
+
+export const SCOUT_BRANCHES = [
+  { ar: 'مندوبية جمعة سحيم', fr: 'Délégation Jemaat Shaim' },
+  { ar: 'فرع مركز جمعة سحيم', fr: 'Branche Centre Jemaat Shaim' },
+  { ar: 'فرع سبت جزولة', fr: 'Branche Sebt Gzoula' },
+  { ar: 'فرع عبدة والنواحي', fr: 'Branche Abda & Environs' },
+  { ar: 'فرع لبخاتي ودار سي عيسى', fr: 'Branche Lebkhati & Dar Si Aïssa' },
+];
+
+export interface ProfileChangeRequestRecord {
+  id: number;
+  trackingCode: string;
+  memberName: string;
+  fieldName: SensitiveProfileField;
+  oldValue: string;
+  newValue: string;
+  reason: string;
+  status: EnrollmentStatus;
+  adminNote: string;
+  reviewedBy?: string;
+  reviewedAtMs?: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type MemberDocumentKind = 'certificate' | 'administrative' | 'identity' | 'attestation';
+
+export interface MemberDocumentRecord {
+  id: number;
+  trackingCode: string;
+  kind: MemberDocumentKind;
+  titleAr: string;
+  titleFr: string;
+  fileName: string;
+  mimeType: string;
+  fileDataUrl: string;
+  issuedBy: string;
+  createdAtMs: number;
 }
 
 export type MemberContentKind = 'notice' | 'decision' | 'anthem';
@@ -213,6 +365,8 @@ export interface MemberProfileUpdatePayload {
   schoolName?: string;
   guardianName?: string;
   guardianPhone?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
   talent?: string;
   photoDataUrl?: string;
 }

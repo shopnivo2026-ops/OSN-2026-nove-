@@ -6,10 +6,12 @@ import {
   deleteAdminMemberAccount,
   fetchAdminMemberAccounts,
   isUnauthorizedError,
-  updateAdminMemberAccount,
+  issueMemberActivationLink,
+  updateAdminMemberAccountDetailed,
 } from '../services/scoutService';
 import { stageDisplayName } from '../utils/adminAnalytics';
 import { buildCsvDocument, buildExcelTableDocument, triggerFileDownload } from '../utils/adminExports';
+import { AdminActivationModal, type ActivationCodeInfo } from './AdminActivationModal';
 import { AdminStageBadge } from './AdminStageBadge';
 import { ScoutAlert } from './ScoutAlert';
 import {
@@ -21,6 +23,7 @@ import {
   PrinterIcon,
   RotateCcwIcon,
   SearchIcon,
+  ShieldCheckIcon,
   SpinnerIcon,
   TrashIcon,
   UserPlusIcon,
@@ -31,6 +34,7 @@ import type { ScoutToastVariant } from './ScoutToast';
 interface AdminMemberAccountsTabProps {
   lang: Language;
   registrations: RegistrationRecord[];
+  canMutate?: boolean;
   onPendingCountChange?: (count: number) => void;
   onNotify?: (text: string, variant?: ScoutToastVariant, title?: string) => void;
 }
@@ -40,6 +44,7 @@ type AccountFilter = 'all' | 'pending' | 'reset' | 'active' | 'rejected';
 export function AdminMemberAccountsTab({
   lang,
   registrations,
+  canMutate = true,
   onPendingCountChange,
   onNotify,
 }: AdminMemberAccountsTabProps) {
@@ -58,6 +63,7 @@ export function AdminMemberAccountsTab({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [activationModal, setActivationModal] = useState<ActivationCodeInfo | null>(null);
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -116,7 +122,8 @@ export function AdminMemberAccountsTab({
     setBusyUser(username);
     setError(null);
     try {
-      const updated = await updateAdminMemberAccount(username, action);
+      const { account: updated, activationCode, activationExpiresAtMs } =
+        await updateAdminMemberAccountDetailed(username, action);
       setAccounts((prev) => {
         const next = prev.map((a) => (a.username === username ? updated : a));
         onPendingCountChange?.(
@@ -124,6 +131,19 @@ export function AdminMemberAccountsTab({
         );
         return next;
       });
+      if (action === 'approve' && activationCode) {
+        const matchedReg = registrations.find((r) => r.trackingCode === updated.trackingCode);
+        setActivationModal({
+          username: updated.username,
+          trackingCode: updated.trackingCode,
+          fullName: updated.fullName,
+          phone: matchedReg?.phone || updated.phone,
+          whatsapp: matchedReg?.whatsapp,
+          troop: matchedReg?.troop || updated.troop,
+          activationCode,
+          expiresAtMs: activationExpiresAtMs,
+        });
+      }
       const msg =
         action === 'approve'
           ? isAr
@@ -169,6 +189,36 @@ export function AdminMemberAccountsTab({
     } catch (err) {
       if (isUnauthorizedError(err)) return;
       setError(isAr ? 'تعذر حذف الحساب.' : 'Impossible de supprimer le compte.');
+    } finally {
+      setBusyUser(null);
+    }
+  };
+
+  const handleIssueActivationLink = async (acc: MemberAccountSummary) => {
+    setBusyUser(acc.username);
+    setError(null);
+    try {
+      const res = await issueMemberActivationLink(acc.username);
+      const matchedReg = registrations.find((r) => r.trackingCode === res.trackingCode);
+      setActivationModal({
+        username: res.username,
+        trackingCode: res.trackingCode,
+        fullName: acc.fullName,
+        phone: matchedReg?.phone || acc.phone,
+        whatsapp: matchedReg?.whatsapp,
+        troop: matchedReg?.troop || acc.troop,
+        activationCode: res.activationCode,
+        expiresAtMs: res.expiresAtMs,
+      });
+    } catch (err) {
+      if (isUnauthorizedError(err)) return;
+      setError(
+        err instanceof Error
+          ? err.message
+          : isAr
+          ? 'تعذر إصدار رمز التفعيل.'
+          : 'Impossible de générer le code.'
+      );
     } finally {
       setBusyUser(null);
     }
@@ -480,6 +530,12 @@ export function AdminMemberAccountsTab({
                               ? 'بانتظار الموافقة'
                               : 'En attente'}
                           </span>
+                          {acc.mustSetPassword && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-700 text-[10.5px] font-bold whitespace-nowrap">
+                              <ShieldCheckIcon className="w-3 h-3" />
+                              {isAr ? 'بانتظار تعيين كلمة المرور' : 'MDP à définir'}
+                            </span>
+                          )}
                           {acc.passwordResetRequested && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-[#C4550B] text-[10.5px] font-bold whitespace-nowrap">
                               <LockIcon className="w-3 h-3" />
@@ -490,6 +546,22 @@ export function AdminMemberAccountsTab({
                       </td>
                       <td className="border border-slate-300 px-2.5 py-2 no-print">
                         <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                          {canMutate && (
+                            <button
+                              type="button"
+                              disabled={rowBusy}
+                              onClick={() => handleIssueActivationLink(acc)}
+                              title={
+                                isAr
+                                  ? 'إصدار رمز تفعيل (6 أرقام) أو تعيين كلمة المرور مباشرة'
+                                  : 'Émettre un code d’activation ou définir le MDP'
+                              }
+                              className="scout-btn bg-[#073B70] hover:bg-[#052c54] text-white min-h-[30px] px-2.5 text-[11px]"
+                            >
+                              <ShieldCheckIcon className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isAr ? 'رمز تفعيل' : 'Code'}</span>
+                            </button>
+                          )}
                           {acc.passwordResetRequested && (
                             <>
                               <button
@@ -650,6 +722,21 @@ export function AdminMemberAccountsTab({
           </div>,
           document.body
         )}
+      {/* 6-Digit Activation Code & Direct Activation Modal */}
+      {activationModal && (
+        <AdminActivationModal
+          lang={lang}
+          info={activationModal}
+          onClose={() => setActivationModal(null)}
+          onPasswordSetDirectly={(updated) => {
+            setAccounts((prev) => prev.map((a) => (a.username === updated.username ? updated : a)));
+            onNotify?.(
+              isAr ? 'تم تفعيل حساب المنخرط وتعيين كلمة المرور بنجاح.' : 'Compte activé avec succès.',
+              'success'
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

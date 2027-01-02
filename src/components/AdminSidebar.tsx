@@ -9,6 +9,7 @@ import {
   CalendarCheckIcon,
   CameraIcon,
   ClipboardCheckIcon,
+  ClipboardListIcon,
   CloseIcon,
   FileTextIcon,
   InboxIcon,
@@ -22,11 +23,13 @@ import {
   UserCircleIcon,
   UserPlusIcon,
 } from './ScoutIcons';
+import { getRoleLabel, getRolePermissions, type StaffRole } from '../utils/rbac';
 
 export type AdminTabId =
   | 'registrations'
   | 'intake'
   | 'roster'
+  | 'requests'
   | 'member-accounts'
   | 'activities'
   | 'activities-gallery'
@@ -62,6 +65,8 @@ interface AdminSidebarProps {
   pendingCount: number;
   approvedCount: number;
   memberPendingCount?: number;
+  requestsPendingCount?: number;
+  adminRole?: StaffRole;
   onSignOut: () => void;
 }
 
@@ -73,6 +78,8 @@ function getNavIcon(id: AdminTabId, className: string) {
       return <UserPlusIcon className={className} />;
     case 'roster':
       return <TableIcon className={className} />;
+    case 'requests':
+      return <ClipboardListIcon className={className} />;
     case 'member-accounts':
       return <UserCircleIcon className={className} />;
     case 'activities':
@@ -123,6 +130,14 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     labelFr: 'Registres & listes',
     descAr: 'معاينة وتخصيص وتحميل لوائح المنخرطين بصيغ Word وExcel وCSV وPDF.',
     descFr: 'Aperçu et export des listes officielles en Word, Excel, CSV et PDF.',
+    group: 'members',
+  },
+  {
+    id: 'requests',
+    labelAr: 'الطلبات والوثائق',
+    labelFr: 'Demandes & docs',
+    descAr: 'مراجعة طلبات تعديل البيانات الحساسة، المشاركة في الأنشطة، وإصدار الشهادات والوثائق.',
+    descFr: 'Traitement des demandes de modification, participations aux activités et documents.',
     group: 'members',
   },
   {
@@ -242,13 +257,27 @@ export function AdminSidebar({
   pendingCount,
   approvedCount,
   memberPendingCount = 0,
+  requestsPendingCount = 0,
+  adminRole = 'general_director',
   onSignOut,
 }: AdminSidebarProps) {
   const isAr = lang === 'ar';
+  const permissions = getRolePermissions(adminRole);
   const [navSearch, setNavSearch] = useState('');
   const groups: AdminNavItem['group'][] = ['members', 'programs', 'governance', 'system'];
   const isCompact = collapsed;
   const trimmedSearch = isCompact ? '' : navSearch.trim().toLowerCase();
+
+  const isTabAllowed = (id: AdminTabId): boolean => {
+    if (id === 'registrations' || id === 'roster' || id === 'analytics') return true;
+    if (id === 'intake') return permissions.canManageMembers;
+    if (id === 'requests') return permissions.canManageRequests || permissions.canManageDocuments;
+    if (id === 'member-accounts') return permissions.canManageMemberAccounts;
+    if (id === 'settings') return permissions.canManageSiteSettings || permissions.canManageStaffRoles;
+    return permissions.canManageContent;
+  };
+
+  const visibleNavItems = ADMIN_NAV_ITEMS.filter((item) => isTabAllowed(item.id));
   const matchesSearch = (item: AdminNavItem) => {
     if (!trimmedSearch) return true;
     return (
@@ -258,7 +287,7 @@ export function AdminSidebar({
       item.descFr.toLowerCase().includes(trimmedSearch)
     );
   };
-  const totalMatches = ADMIN_NAV_ITEMS.filter(matchesSearch).length;
+  const totalMatches = visibleNavItems.filter(matchesSearch).length;
 
   return (
     <aside
@@ -356,7 +385,7 @@ export function AdminSidebar({
             </p>
           ) : (
             groups.map((groupKey) => {
-              const items = ADMIN_NAV_ITEMS.filter(
+              const items = visibleNavItems.filter(
                 (item) => item.group === groupKey && matchesSearch(item)
               );
               if (items.length === 0) return null;
@@ -377,6 +406,10 @@ export function AdminSidebar({
                         : `${registrationsCount}`
                       : item.id === 'roster'
                       ? `${registrationsCount}`
+                      : item.id === 'requests'
+                      ? requestsPendingCount > 0
+                        ? `${requestsPendingCount}`
+                        : null
                       : item.id === 'member-accounts'
                       ? memberPendingCount > 0
                         ? `${memberPendingCount}`
@@ -435,13 +468,16 @@ export function AdminSidebar({
         {/* Sidebar Footer: Account & Sign Out */}
         <div className="border-t border-[var(--scout-border-subtle)] p-3 shrink-0 space-y-2 bg-[#FAFBFD]">
           {!isCompact && (
-            <div className="px-2">
+            <div className="px-2 space-y-0.5">
               <p className="text-[11px] font-semibold text-[#64748B]">
                 {isAr ? 'الحساب الإداري النشط' : 'Session active'}
               </p>
-              <p className="text-[12px] font-bold text-[#073B70] truncate mt-0.5" dir="ltr">
+              <p className="text-[12px] font-bold text-[#073B70] truncate" dir="ltr">
                 {userLabel}
               </p>
+              <span className="inline-block mt-0.5 px-2 py-0.5 rounded bg-[#073B70]/10 text-[#073B70] text-[10.5px] font-bold">
+                {getRoleLabel(adminRole, lang)}
+              </span>
             </div>
           )}
           <PWAInstallButton lang={lang} variant="sidebar" collapsed={isCompact} />

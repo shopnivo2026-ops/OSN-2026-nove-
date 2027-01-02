@@ -12,7 +12,12 @@ import {
 } from './ScoutIcons';
 import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
-import { SCOUT_STAGES, type Language, type ScoutStage } from '../types/scout';
+import {
+  SCOUT_STAGES,
+  type ApplicationStatus,
+  type Language,
+  type ScoutStage,
+} from '../types/scout';
 import { buildTrackingShareUrl } from '../utils/portalHelpers';
 import {
   buildElectronicFormSections,
@@ -42,7 +47,7 @@ interface ReceiptCardProps {
   stage: ScoutStage;
   city?: string;
   birthDate?: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: ApplicationStatus;
   adminNote?: string;
   submittedAtMs: number;
   photoDataUrl?: string | null;
@@ -107,9 +112,13 @@ export function ReceiptCard({
       ? isAr
         ? 'مرفوض'
         : 'Refusée'
+      : status === 'under_review'
+      ? isAr
+        ? 'قيد الدراسة'
+        : 'En cours d’étude'
       : isAr
       ? 'قيد المراجعة'
-      : 'En cours d’examen';
+      : 'En attente';
 
   const dt = new Date(submittedAtMs);
   const submittedDateText = `${String(dt.getDate()).padStart(2, '0')}/${String(
@@ -181,6 +190,14 @@ export function ReceiptCard({
       return (
         <span className="inline-flex items-center gap-1.5 text-[12px] font-bold bg-red-600 text-white px-3 py-1.5 rounded-md whitespace-nowrap shrink-0">
           <XCircleIcon className="w-3.5 h-3.5 shrink-0" />
+          <span>{statusText}</span>
+        </span>
+      );
+    }
+    if (status === 'under_review') {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-[12px] font-bold bg-blue-600 text-white px-3 py-1.5 rounded-md whitespace-nowrap shrink-0">
+          <ClockIcon className="w-3.5 h-3.5 shrink-0" />
           <span>{statusText}</span>
         </span>
       );

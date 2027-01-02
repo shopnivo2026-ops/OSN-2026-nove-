@@ -3,6 +3,7 @@ import {
   DEFAULT_SITE_IMAGES,
   DEFAULT_STATS,
   type ActivityCategory,
+  type ActivityEnrollmentRecord,
   type ApplicationStatus,
   type DelegationSettings,
   type DelegationStats,
@@ -10,19 +11,27 @@ import {
   type MemberAccountSummary,
   type MemberContentKind,
   type MemberContentRecord,
+  type MemberDocumentKind,
+  type MemberDocumentRecord,
+  type MemberNotificationRecord,
   type MemberPortalFeed,
   type MemberProfileUpdatePayload,
   type OpinionsSummary,
   type PortalActivityRecord,
   type PortalNewsRecord,
+  type ProfileChangeRequestRecord,
   type RegistrationPayload,
   type RegistrationRecord,
   type ScoutOpinionRecord,
   type ScoutOpinionRole,
+  type SensitiveProfileField,
   type SiteImages,
+  type StaffAccountSummary,
+  type StaffRoleType,
   type TrackingStatusRecord,
 } from '../types/scout';
 import { isSafeImageUrlOrDataUrl } from '../utils/portalHelpers';
+import { normalizeStaffRole, type StaffRole } from '../utils/rbac';
 import { normalizeTrackingCode } from '../utils/validation';
 
 const RECENT_CODES_KEY = 'osn_js_recent_codes';
@@ -30,6 +39,9 @@ const RECENT_CODES_KEY = 'osn_js_recent_codes';
 // Session tokens live strictly in JS memory (never persisted to localStorage/sessionStorage)
 let adminSessionToken: string | null = null;
 let adminSessionUser: string | null = null;
+let adminSessionRole: StaffRole = 'general_director';
+let adminSessionScopeBranch = '';
+let adminSessionScopeTroop = '';
 let memberSessionToken: string | null = null;
 let memberSessionInfo: { username: string; trackingCode: string; fullName: string } | null = null;
 let memberInitialProfile: RegistrationRecord | null = null;
@@ -61,6 +73,9 @@ export function onAdminSessionExpired(listener: () => void): () => void {
 function clearExpiredAdminSession(): void {
   adminSessionToken = null;
   adminSessionUser = null;
+  adminSessionRole = 'general_director';
+  adminSessionScopeBranch = '';
+  adminSessionScopeTroop = '';
   sessionExpiredListeners.forEach((listener) => {
     try {
       listener();
@@ -85,6 +100,20 @@ export function isUnauthorizedError(err: unknown): boolean {
 
 export function getAdminSessionUser(): string | null {
   return adminSessionToken ? adminSessionUser : null;
+}
+
+export function getAdminSessionMeta(): {
+  username: string | null;
+  role: StaffRole;
+  scopeBranch: string;
+  scopeTroop: string;
+} {
+  return {
+    username: adminSessionToken ? adminSessionUser : null,
+    role: adminSessionRole,
+    scopeBranch: adminSessionScopeBranch,
+    scopeTroop: adminSessionScopeTroop,
+  };
 }
 
 const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
@@ -149,13 +178,21 @@ export async function setupInitialAdminPassword(
   const data = await res.json();
   adminSessionToken = String(data.token);
   adminSessionUser = String(data.admin?.username ?? (username.trim() || 'admin'));
-  return { username: adminSessionUser, role: String(data.admin?.role ?? 'admin') };
+  adminSessionRole = normalizeStaffRole(data.admin?.role ?? 'general_director');
+  adminSessionScopeBranch = String(data.admin?.scopeBranch ?? '');
+  adminSessionScopeTroop = String(data.admin?.scopeTroop ?? '');
+  return { username: adminSessionUser, role: adminSessionRole };
 }
 
 export async function adminLoginWithCredentials(
   username: string,
   password: string
-): Promise<{ username: string; role: string }> {
+): Promise<{
+  username: string;
+  role: StaffRole;
+  scopeBranch: string;
+  scopeTroop: string;
+}> {
   const res = await fetchWithTimeout('/api/admin/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -168,13 +205,24 @@ export async function adminLoginWithCredentials(
   const data = await res.json();
   adminSessionToken = String(data.token);
   adminSessionUser = String(data.admin?.username ?? username.trim());
-  return { username: adminSessionUser, role: String(data.admin?.role ?? 'admin') };
+  adminSessionRole = normalizeStaffRole(data.admin?.role ?? 'general_director');
+  adminSessionScopeBranch = String(data.admin?.scopeBranch ?? '');
+  adminSessionScopeTroop = String(data.admin?.scopeTroop ?? '');
+  return {
+    username: adminSessionUser,
+    role: adminSessionRole,
+    scopeBranch: adminSessionScopeBranch,
+    scopeTroop: adminSessionScopeTroop,
+  };
 }
 
 export async function adminLogoutSession(): Promise<void> {
   const token = adminSessionToken;
   adminSessionToken = null;
   adminSessionUser = null;
+  adminSessionRole = 'general_director';
+  adminSessionScopeBranch = '';
+  adminSessionScopeTroop = '';
   if (token) {
     await fetchWithTimeout('/api/admin/logout', {
       method: 'POST',
@@ -197,11 +245,7 @@ export async function adminChangePassword(
   }
 }
 
-export interface AdminAccountSummary {
-  username: string;
-  role: string;
-  updatedAtMs: number;
-}
+export type AdminAccountSummary = StaffAccountSummary;
 
 export async function fetchAdminAccounts(): Promise<AdminAccountSummary[]> {
   const res = await adminFetch('/api/admin/accounts');
@@ -216,11 +260,27 @@ export async function fetchAdminAccounts(): Promise<AdminAccountSummary[]> {
 export async function createAdminAccount(
   username: string,
   password: string,
-  confirmPassword: string
+  confirmPassword: string,
+  meta?: {
+    role?: StaffRoleType;
+    fullName?: string;
+    email?: string;
+    scopeBranch?: string;
+    scopeTroop?: string;
+  }
 ): Promise<AdminAccountSummary> {
   const res = await adminFetch('/api/admin/accounts', {
     method: 'POST',
-    body: JSON.stringify({ username: username.trim(), password, confirmPassword }),
+    body: JSON.stringify({
+      username: username.trim(),
+      password,
+      confirmPassword,
+      role: meta?.role || 'leader',
+      fullName: meta?.fullName || '',
+      email: meta?.email || '',
+      scopeBranch: meta?.scopeBranch || '',
+      scopeTroop: meta?.scopeTroop || '',
+    }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -229,6 +289,29 @@ export async function createAdminAccount(
       res.status,
       typeof err.code === 'string' ? err.code : undefined
     );
+  }
+  const data = await res.json();
+  return data.account as AdminAccountSummary;
+}
+
+export async function updateAdminAccount(
+  username: string,
+  patch: {
+    role?: StaffRoleType;
+    fullName?: string;
+    email?: string;
+    scopeBranch?: string;
+    scopeTroop?: string;
+    newPassword?: string;
+  }
+): Promise<AdminAccountSummary> {
+  const res = await adminFetch(`/api/admin/accounts/${encodeURIComponent(username)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to update staff account', res.status);
   }
   const data = await res.json();
   return data.account as AdminAccountSummary;
@@ -600,20 +683,45 @@ export async function saveSiteImage(slot: 'hero' | 'about', imageUrl: string): P
   }
 }
 
-export async function submitRegistration(input: RegistrationPayload): Promise<TrackingStatusRecord> {
-  const res = await fetchWithTimeout('/api/registrations', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  }, 20_000);
+export interface SubmitRegistrationResult {
+  record: TrackingStatusRecord;
+  generatedUsername?: string;
+  activationNotice?: string;
+}
+
+export async function submitRegistration(
+  input: RegistrationPayload,
+  lang: Language = 'ar'
+): Promise<TrackingStatusRecord & { generatedUsername?: string }> {
+  const res = await fetchWithTimeout(
+    '/api/registrations',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...input, lang }),
+    },
+    25_000
+  );
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to submit registration');
+    const apiErr = createApiError(
+      err.error || 'Failed to submit registration',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    ) as Error & { status?: number; code?: string; fields?: Record<string, string> };
+    if (err.fields && typeof err.fields === 'object') {
+      apiErr.fields = err.fields as Record<string, string>;
+    }
+    throw apiErr;
   }
   const data = await res.json();
   const receipt = data.record as TrackingStatusRecord;
   saveRecentCode(receipt);
-  return receipt;
+  return {
+    ...receipt,
+    generatedUsername:
+      typeof data.generatedUsername === 'string' ? data.generatedUsername : undefined,
+  };
 }
 
 export async function lookupTrackingStatus(rawCode: string): Promise<TrackingStatusRecord | null> {
@@ -645,16 +753,67 @@ export async function fetchAllRegistrations(): Promise<RegistrationRecord[]> {
 export async function updateRegistrationStatus(
   trackingCode: string,
   status: ApplicationStatus,
-  adminNote: string
-): Promise<void> {
+  adminNote: string,
+  rejectionReason?: string,
+  options?: {
+    preserveExistingToken?: boolean;
+    regenerateToken?: boolean;
+  }
+): Promise<{
+  record: RegistrationRecord;
+  memberUsername?: string;
+  activationCode?: string;
+  activationExpiresAtMs?: number;
+  mustSetPassword?: boolean;
+  tokenPreserved?: boolean;
+  activationUrl?: string;
+}> {
   const res = await adminFetch(`/api/admin/registrations/${encodeURIComponent(trackingCode)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ status, adminNote }),
+    body: JSON.stringify({
+      status,
+      adminNote,
+      rejectionReason,
+      preserveExistingToken: Boolean(options?.preserveExistingToken),
+      regenerateToken: Boolean(options?.regenerateToken),
+    }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw createApiError(err.error || 'Failed to update status', res.status);
+    throw createApiError(
+      err.error || 'Failed to update status',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
   }
+  const data = await res.json();
+  return {
+    record: data.record as RegistrationRecord,
+    memberUsername: typeof data.memberUsername === 'string' ? data.memberUsername : undefined,
+    activationCode: typeof data.activationCode === 'string' ? data.activationCode : undefined,
+    activationExpiresAtMs:
+      typeof data.activationExpiresAtMs === 'number' ? data.activationExpiresAtMs : undefined,
+    mustSetPassword:
+      typeof data.mustSetPassword === 'boolean' ? data.mustSetPassword : undefined,
+    tokenPreserved: typeof data.tokenPreserved === 'boolean' ? data.tokenPreserved : undefined,
+    activationUrl: typeof data.activationUrl === 'string' ? data.activationUrl : undefined,
+  };
+}
+
+export async function updateRegistrationDetails(
+  trackingCode: string,
+  patch: Partial<RegistrationPayload>
+): Promise<RegistrationRecord> {
+  const res = await adminFetch(`/api/admin/registrations/${encodeURIComponent(trackingCode)}`, {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Failed to update registration details', res.status);
+  }
+  const data = await res.json();
+  return data.record as RegistrationRecord;
 }
 
 export async function deleteRegistrationRecord(
@@ -943,6 +1102,19 @@ export async function updateAdminMemberAccount(
   action: 'approve' | 'reject' | 'suspend' | 'approve_reset' | 'reject_reset',
   adminNote?: string
 ): Promise<MemberAccountSummary> {
+  const res = await updateAdminMemberAccountDetailed(username, action, adminNote);
+  return res.account;
+}
+
+export async function updateAdminMemberAccountDetailed(
+  username: string,
+  action: 'approve' | 'reject' | 'suspend' | 'approve_reset' | 'reject_reset',
+  adminNote?: string
+): Promise<{
+  account: MemberAccountSummary;
+  activationCode?: string;
+  activationExpiresAtMs?: number;
+}> {
   const res = await adminFetch(`/api/admin/member-accounts/${encodeURIComponent(username)}`, {
     method: 'PATCH',
     body: JSON.stringify({ action, adminNote }),
@@ -952,7 +1124,12 @@ export async function updateAdminMemberAccount(
     throw createApiError(err.error || 'Unable to update member account', res.status);
   }
   const data = await res.json();
-  return data.account as MemberAccountSummary;
+  return {
+    account: data.account as MemberAccountSummary,
+    activationCode: typeof data.activationCode === 'string' ? data.activationCode : undefined,
+    activationExpiresAtMs:
+      typeof data.activationExpiresAtMs === 'number' ? data.activationExpiresAtMs : undefined,
+  };
 }
 
 export async function deleteAdminMemberAccount(username: string): Promise<void> {
@@ -1027,5 +1204,269 @@ export async function deleteAdminMemberContent(id: number): Promise<void> {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw createApiError(err.error || 'Unable to delete member content', res.status);
+  }
+}
+
+// ================= Member Account Activation Deep-Link =================
+export async function verifyMemberActivationLink(
+  username: string,
+  token: string
+): Promise<{ valid: boolean; fullName?: string; trackingCode?: string; reason?: string }> {
+  const res = await fetchWithTimeout(
+    `/api/member/activate/verify?user=${encodeURIComponent(username)}&token=${encodeURIComponent(token)}`
+  );
+  const data = await res.json().catch(() => ({}));
+  return {
+    valid: Boolean(data.valid),
+    fullName: typeof data.fullName === 'string' ? data.fullName : undefined,
+    trackingCode: typeof data.trackingCode === 'string' ? data.trackingCode : undefined,
+    reason: typeof data.reason === 'string' ? data.reason : undefined,
+  };
+}
+
+export async function completeMemberAccountActivation(input: {
+  username: string;
+  token: string;
+  password: string;
+  confirmPassword: string;
+}): Promise<{ username: string; trackingCode: string; fullName: string }> {
+  const res = await fetchWithTimeout('/api/member/activate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(
+      err.error || 'Unable to activate account',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
+  }
+  return res.json();
+}
+
+export async function issueMemberActivationLink(username: string): Promise<{
+  username: string;
+  trackingCode: string;
+  activationCode: string;
+  activationUrl: string;
+  expiresAtMs: number;
+}> {
+  const res = await adminFetch(
+    `/api/admin/member-accounts/${encodeURIComponent(username)}/activation-link`,
+    { method: 'POST' }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to issue activation code', res.status);
+  }
+  return res.json();
+}
+
+export async function adminSetMemberPasswordDirect(
+  username: string,
+  password: string,
+  confirmPassword: string
+): Promise<MemberAccountSummary> {
+  const res = await adminFetch(
+    `/api/admin/member-accounts/${encodeURIComponent(username)}/set-password`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ password, confirmPassword }),
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to set password', res.status);
+  }
+  const data = await res.json();
+  return data.account as MemberAccountSummary;
+}
+
+// ================= Member Notifications, Enrollments, Documents & Sensitive Changes =================
+export async function fetchMemberNotifications(): Promise<{
+  notifications: MemberNotificationRecord[];
+  unreadCount: number;
+}> {
+  const res = await memberFetch('/api/member/notifications');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load notifications', res.status);
+  }
+  return res.json();
+}
+
+export async function markMemberNotificationAsRead(id: number): Promise<void> {
+  await memberFetch(`/api/member/notifications/${id}/read`, { method: 'PATCH' });
+}
+
+export async function markAllMemberNotificationsAsRead(): Promise<void> {
+  await memberFetch('/api/member/notifications/read-all', { method: 'POST' });
+}
+
+export async function fetchMemberActivityEnrollments(): Promise<ActivityEnrollmentRecord[]> {
+  const res = await memberFetch('/api/member/activity-enrollments');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load activity enrollments', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.enrollments) ? (data.enrollments as ActivityEnrollmentRecord[]) : [];
+}
+
+export async function submitMemberActivityEnrollment(
+  activityId: number,
+  note = ''
+): Promise<ActivityEnrollmentRecord> {
+  const res = await memberFetch('/api/member/activity-enrollments', {
+    method: 'POST',
+    body: JSON.stringify({ activityId, note }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(
+      err.error || 'Unable to request activity enrollment',
+      res.status,
+      typeof err.code === 'string' ? err.code : undefined
+    );
+  }
+  const data = await res.json();
+  return data.enrollment as ActivityEnrollmentRecord;
+}
+
+export async function fetchMemberDocuments(): Promise<MemberDocumentRecord[]> {
+  const res = await memberFetch('/api/member/documents');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load member documents', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.documents) ? (data.documents as MemberDocumentRecord[]) : [];
+}
+
+export async function fetchMemberProfileChangeRequests(): Promise<ProfileChangeRequestRecord[]> {
+  const res = await memberFetch('/api/member/profile-change-requests');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load profile change requests', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.requests) ? (data.requests as ProfileChangeRequestRecord[]) : [];
+}
+
+export async function submitMemberProfileChangeRequest(input: {
+  fieldName: SensitiveProfileField;
+  newValue: string;
+  reason?: string;
+}): Promise<ProfileChangeRequestRecord> {
+  const res = await memberFetch('/api/member/profile-change-requests', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to submit change request', res.status);
+  }
+  const data = await res.json();
+  return data.request as ProfileChangeRequestRecord;
+}
+
+// ================= Admin Requests & Documents =================
+export async function fetchAdminProfileChangeRequests(): Promise<ProfileChangeRequestRecord[]> {
+  const res = await adminFetch('/api/admin/profile-change-requests');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load profile change requests', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.requests) ? (data.requests as ProfileChangeRequestRecord[]) : [];
+}
+
+export async function reviewAdminProfileChangeRequest(
+  id: number,
+  status: 'approved' | 'rejected',
+  adminNote = ''
+): Promise<ProfileChangeRequestRecord> {
+  const res = await adminFetch(`/api/admin/profile-change-requests/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, adminNote }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to review change request', res.status);
+  }
+  const data = await res.json();
+  return data.request as ProfileChangeRequestRecord;
+}
+
+export async function fetchAdminActivityEnrollments(): Promise<ActivityEnrollmentRecord[]> {
+  const res = await adminFetch('/api/admin/activity-enrollments');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load activity enrollments', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.enrollments) ? (data.enrollments as ActivityEnrollmentRecord[]) : [];
+}
+
+export async function reviewAdminActivityEnrollment(
+  id: number,
+  status: 'approved' | 'rejected',
+  adminNote = ''
+): Promise<ActivityEnrollmentRecord> {
+  const res = await adminFetch(`/api/admin/activity-enrollments/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, adminNote }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to review enrollment', res.status);
+  }
+  const data = await res.json();
+  return data.enrollment as ActivityEnrollmentRecord;
+}
+
+export async function fetchAdminMemberDocuments(
+  trackingCode?: string
+): Promise<MemberDocumentRecord[]> {
+  const query = trackingCode ? `?trackingCode=${encodeURIComponent(trackingCode)}` : '';
+  const res = await adminFetch(`/api/admin/member-documents${query}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to load member documents', res.status);
+  }
+  const data = await res.json();
+  return Array.isArray(data.documents) ? (data.documents as MemberDocumentRecord[]) : [];
+}
+
+export async function issueAdminMemberDocument(input: {
+  trackingCode: string;
+  kind: MemberDocumentKind;
+  titleAr: string;
+  titleFr?: string;
+  fileName: string;
+  mimeType: string;
+  fileDataUrl: string;
+}): Promise<MemberDocumentRecord> {
+  const res = await adminFetch('/api/admin/member-documents', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to issue document', res.status);
+  }
+  const data = await res.json();
+  return data.document as MemberDocumentRecord;
+}
+
+export async function deleteAdminMemberDocument(id: number): Promise<void> {
+  const res = await adminFetch(`/api/admin/member-documents/${id}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw createApiError(err.error || 'Unable to delete document', res.status);
   }
 }

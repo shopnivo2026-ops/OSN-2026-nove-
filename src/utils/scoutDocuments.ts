@@ -1,4 +1,4 @@
-import type { Language } from '../types/scout';
+import type { ApplicationStatus, Language } from '../types/scout';
 
 export type ScoutDocumentId =
   | 'digital_commitment'
@@ -525,7 +525,7 @@ export interface ElectronicFormData {
   previousOrganization?: string;
   nationalId?: string;
   statusLabel: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: ApplicationStatus;
   submittedDateText: string;
   seasonYear?: string;
   adminNote?: string;
@@ -742,6 +742,8 @@ export async function renderElectronicFormCanvas(
       ? '#059669'
       : data.status === 'rejected'
       ? '#DC2626'
+      : data.status === 'under_review'
+      ? '#1D4ED8'
       : '#F47721';
   const badgeW = 216;
   const badgeH = 44;

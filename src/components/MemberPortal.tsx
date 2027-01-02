@@ -1,28 +1,44 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
+import QRCode from 'qrcode';
 import {
   DEFAULT_ACTIVITIES,
   DEFAULT_PORTAL_NEWS,
   EDUCATION_LEVELS_AR,
   EDUCATION_LEVELS_FR,
   LOCAL_CITIES,
+  SENSITIVE_PROFILE_FIELDS,
   type ActivityCategory,
+  type ActivityEnrollmentRecord,
   type Language,
   type MemberContentRecord,
+  type MemberDocumentRecord,
+  type MemberNotificationRecord,
   type MemberPortalFeed,
   type PortalActivityRecord,
   type PortalNewsRecord,
+  type ProfileChangeRequestRecord,
   type RegistrationRecord,
+  type SensitiveProfileField,
 } from '../types/scout';
 import {
+  fetchMemberActivityEnrollments,
+  fetchMemberDocuments,
   fetchMemberFeed,
+  fetchMemberNotifications,
   fetchMemberProfile,
+  fetchMemberProfileChangeRequests,
   getCachedMemberInitialState,
+  markAllMemberNotificationsAsRead,
+  markMemberNotificationAsRead,
   memberChangePassword,
   memberLogoutSession,
+  submitMemberActivityEnrollment,
+  submitMemberProfileChangeRequest,
   updateMemberProfile,
 } from '../services/scoutService';
 import { stageDisplayName } from '../utils/adminAnalytics';
+import { classifyAudioSource, formatAudioTime } from '../utils/audioSource';
 import { compressImageToThumbnail } from '../utils/portalHelpers';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ScoutAlert } from './ScoutAlert';
@@ -32,9 +48,11 @@ import {
   BuildingIcon,
   CalendarIcon,
   CameraIcon,
+  CheckCircleIcon,
   CheckIcon,
   CloseIcon,
   CopyIcon,
+  DownloadIcon,
   EyeIcon,
   EyeOffIcon,
   FileTextIcon,
@@ -52,7 +70,10 @@ import {
   RotateCcwIcon,
   SaveIcon,
   SearchIcon,
+  SendIcon,
+  ShieldCheckIcon,
   SolidCalendarEventsIcon,
+  SolidDocumentIcon,
   SolidHikerFlagIcon,
   SolidMegaphoneIcon,
   SolidScoutAnthemIcon,
@@ -76,7 +97,15 @@ interface MemberPortalProps {
   onLoggedOut: () => void;
 }
 
-type MemberTabId = 'profile' | 'news' | 'decisions' | 'anthems' | 'activities' | 'notices';
+type MemberTabId =
+  | 'profile'
+  | 'news'
+  | 'decisions'
+  | 'anthems'
+  | 'activities'
+  | 'notices'
+  | 'notifications'
+  | 'documents';
 
 function safeExternalUrl(url?: string): string | null {
   if (!url) return null;
@@ -152,10 +181,29 @@ export function MemberPortal({
   const [searchQuery, setSearchQuery] = useState('');
   const [activityCatFilter, setActivityCatFilter] = useState<ActivityCategory | 'all'>('all');
 
-  // Anthems interactive player state matching reference mockup
+  // Anthems interactive player state
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [selectedAnthemId, setSelectedAnthemId] = useState<number>(0);
   const [isPlayingAnthem, setIsPlayingAnthem] = useState(false);
   const [anthemAudioTime, setAnthemAudioTime] = useState(0);
+  const [anthemDuration, setAnthemDuration] = useState(0);
+  const [anthemLoading, setAnthemLoading] = useState(false);
+  const [anthemError, setAnthemError] = useState<string | null>(null);
+  const [anthemMuted, setAnthemMuted] = useState(false);
+
+  // Real QR Code, Notifications, Enrollments, Documents & Sensitive Profile Change Requests
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [notifications, setNotifications] = useState<MemberNotificationRecord[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [enrollments, setEnrollments] = useState<ActivityEnrollmentRecord[]>([]);
+  const [enrollingId, setEnrollingId] = useState<number | null>(null);
+  const [memberDocs, setMemberDocs] = useState<MemberDocumentRecord[]>([]);
+  const [previewMemberDoc, setPreviewMemberDoc] = useState<MemberDocumentRecord | null>(null);
+  const [changeRequests, setChangeRequests] = useState<ProfileChangeRequestRecord[]>([]);
+  const [changeField, setChangeField] = useState<SensitiveProfileField>('troop');
+  const [changeNewValue, setChangeNewValue] = useState('');
+  const [changeReason, setChangeReason] = useState('');
+  const [changeBusy, setChangeBusy] = useState(false);
 
   // Editable profile form (shown strictly on clicking "تعديل المعلومات")
   const [savingProfile, setSavingProfile] = useState(false);
@@ -171,6 +219,8 @@ export function MemberPortal({
       schoolName: rec?.schoolName || '',
       guardianName: rec?.guardianName || '',
       guardianPhone: rec?.guardianPhone || '',
+      emergencyContactName: rec?.emergencyContactName || '',
+      emergencyContactPhone: rec?.emergencyContactPhone || '',
       talent: rec?.talent || '',
       photoDataUrl: rec?.photoDataUrl || '',
     };
@@ -215,16 +265,39 @@ export function MemberPortal({
       schoolName: rec.schoolName || '',
       guardianName: rec.guardianName || '',
       guardianPhone: rec.guardianPhone || '',
+      emergencyContactName: rec.emergencyContactName || '',
+      emergencyContactPhone: rec.emergencyContactPhone || '',
       talent: rec.talent || '',
       photoDataUrl: rec.photoDataUrl || '',
     });
   };
 
+  // Generate real QR code for the digital membership card
+  useEffect(() => {
+    const code = profile.trackingCode || memberInfo.trackingCode;
+    if (!code || typeof window === 'undefined') return;
+    const url = `${window.location.origin}/?track=${encodeURIComponent(code)}`;
+    QRCode.toDataURL(url, {
+      width: 120,
+      margin: 1,
+      color: { dark: '#073B70', light: '#FFFFFF' },
+    })
+      .then((data) => setQrDataUrl(data))
+      .catch(() => {});
+  }, [profile.trackingCode, memberInfo.trackingCode]);
+
   // Silent background sync without blocking spinner
   useEffect(() => {
     let active = true;
-    Promise.all([fetchMemberProfile(), fetchMemberFeed()])
-      .then(([profileRes, feedRes]) => {
+    Promise.all([
+      fetchMemberProfile(),
+      fetchMemberFeed(),
+      fetchMemberNotifications().catch(() => ({ notifications: [], unreadCount: 0 })),
+      fetchMemberActivityEnrollments().catch(() => []),
+      fetchMemberDocuments().catch(() => []),
+      fetchMemberProfileChangeRequests().catch(() => []),
+    ])
+      .then(([profileRes, feedRes, notifRes, enrList, docsList, reqList]) => {
         if (!active) return;
         if (profileRes?.profile) {
           setProfile(profileRes.profile);
@@ -233,6 +306,11 @@ export function MemberPortal({
         if (feedRes) {
           setFeed(feedRes);
         }
+        setNotifications(notifRes.notifications);
+        setUnreadCount(notifRes.unreadCount);
+        setEnrollments(enrList);
+        setMemberDocs(docsList);
+        setChangeRequests(reqList);
       })
       .catch(() => {
         // Keep immediate cached/initial data if background refresh fails
@@ -241,6 +319,76 @@ export function MemberPortal({
       active = false;
     };
   }, [memberInfo.trackingCode]);
+
+  const handleMarkNotificationRead = async (id: number) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+    setUnreadCount((c) => Math.max(0, c - 1));
+    await markMemberNotificationAsRead(id).catch(() => {});
+  };
+
+  const handleMarkAllRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setUnreadCount(0);
+    await markAllMemberNotificationsAsRead().catch(() => {});
+  };
+
+  const handleEnrollActivity = async (activityId: number) => {
+    setEnrollingId(activityId);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await submitMemberActivityEnrollment(activityId);
+      setEnrollments((prev) => [created, ...prev.filter((e) => e.activityId !== activityId)]);
+      setNotice(
+        isAr
+          ? 'تم إرسال طلب المشاركة في النشاط بنجاح وهو قيد مراجعة الإدارة.'
+          : 'Demande de participation envoyée à l’administration.'
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isAr
+          ? 'تعذر إرسال طلب المشاركة.'
+          : 'Impossible d’envoyer la demande.'
+      );
+    } finally {
+      setEnrollingId(null);
+    }
+  };
+
+  const handleSubmitProfileChange = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!changeNewValue.trim()) return;
+    setChangeBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await submitMemberProfileChangeRequest({
+        fieldName: changeField,
+        newValue: changeNewValue.trim(),
+        reason: changeReason.trim(),
+      });
+      setChangeRequests((prev) => [created, ...prev]);
+      setChangeNewValue('');
+      setChangeReason('');
+      setNotice(
+        isAr
+          ? 'تم إرسال طلب تعديل البيانات الحساسة للإدارة بنجاح.'
+          : 'Demande de modification envoyée.'
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isAr
+          ? 'تعذر إرسال طلب التعديل.'
+          : 'Impossible d’envoyer la demande.'
+      );
+    } finally {
+      setChangeBusy(false);
+    }
+  };
 
   const handleLogout = async () => {
     await memberLogoutSession();
@@ -279,6 +427,8 @@ export function MemberPortal({
         schoolName: form.schoolName.trim() || undefined,
         guardianName: form.guardianName.trim() || undefined,
         guardianPhone: form.guardianPhone.trim() || undefined,
+        emergencyContactName: form.emergencyContactName.trim() || undefined,
+        emergencyContactPhone: form.emergencyContactPhone.trim() || undefined,
         talent: form.talent.trim() || undefined,
         photoDataUrl: form.photoDataUrl || '',
       });
@@ -409,11 +559,11 @@ export function MemberPortal({
     }));
   }, [feed.activities, initialActivities]);
 
-  // Default Scout Anthems if feed.anthems is empty
+  // Default Scout Anthems lyrics if feed.anthems is empty (honest lyrics-only until admin attaches MP3/YouTube/Drive)
   const defaultAnthems: MemberContentRecord[] = useMemo(
     () => [
       {
-        id: 1,
+        id: -101,
         kind: 'anthem',
         refNumber: '01',
         title: isAr ? 'النشيد الكشفي: لقد مضينا الى المعالي' : 'Hymne Scout: Nous marchons vers les sommets',
@@ -422,13 +572,13 @@ export function MemberPortal({
           : 'Nous marchons vers les sommets cherchant la gloire...\nNous brandissons l’étendard de la vérité...\nNous sommes les soldats de la patrie.',
         dateLabel: '2026',
         categoryLabel: isAr ? 'نشيد رسمي' : 'Hymne officiel',
-        audioUrl: 'https://actions.google.com/sounds/v1/ambiences/morning_birds.ogg',
+        audioUrl: undefined,
         isPublished: true,
-        createdAtMs: Date.now(),
-        updatedAtMs: Date.now(),
+        createdAtMs: 0,
+        updatedAtMs: 0,
       },
       {
-        id: 2,
+        id: -102,
         kind: 'anthem',
         refNumber: '02',
         title: isAr ? 'موكب الكشاف سائر' : 'Marche du Scout en route',
@@ -437,13 +587,13 @@ export function MemberPortal({
           : 'Marchez scouts vers les gloires...\nPortez le flambeau de la lumière.',
         dateLabel: '2026',
         categoryLabel: isAr ? 'نشيد مسير' : 'Chant de marche',
-        audioUrl: 'https://actions.google.com/sounds/v1/ambiences/forest_day.ogg',
+        audioUrl: undefined,
         isPublished: true,
-        createdAtMs: Date.now(),
-        updatedAtMs: Date.now(),
+        createdAtMs: 0,
+        updatedAtMs: 0,
       },
       {
-        id: 3,
+        id: -103,
         kind: 'anthem',
         refNumber: '03',
         title: isAr ? 'مجموعة براعم الرحمن — نشيد المغرب بلادي' : 'Groupe Baraem — Hymne Maroc mon pays',
@@ -452,13 +602,13 @@ export function MemberPortal({
           : 'Maroc mon pays source de générosité...\nLouveteaux et Jeannettes sur le terrain.',
         dateLabel: '2026',
         categoryLabel: isAr ? 'نشيد البراعم' : 'Chant des Baraem',
-        audioUrl: 'https://actions.google.com/sounds/v1/weather/rain_heavy.ogg',
+        audioUrl: undefined,
         isPublished: true,
-        createdAtMs: Date.now(),
-        updatedAtMs: Date.now(),
+        createdAtMs: 0,
+        updatedAtMs: 0,
       },
       {
-        id: 4,
+        id: -104,
         kind: 'anthem',
         refNumber: '04',
         title: isAr ? 'يا وردة الطفولة والأمل' : 'Ô fleur de l’enfance et de l’espoir',
@@ -467,10 +617,10 @@ export function MemberPortal({
           : 'Ô fleur de l’enfance dans nos contrées...',
         dateLabel: '2026',
         categoryLabel: isAr ? 'نشيد تربوي' : 'Chant éducatif',
-        audioUrl: 'https://actions.google.com/sounds/v1/ambiences/outdoor_summer_day.ogg',
+        audioUrl: undefined,
         isPublished: true,
-        createdAtMs: Date.now(),
-        updatedAtMs: Date.now(),
+        createdAtMs: 0,
+        updatedAtMs: 0,
       },
     ],
     [isAr]
@@ -483,6 +633,101 @@ export function MemberPortal({
   const activeAnthem = useMemo(() => {
     return mergedAnthems.find((a) => a.id === selectedAnthemId) || mergedAnthems[0] || defaultAnthems[0];
   }, [mergedAnthems, selectedAnthemId, defaultAnthems]);
+
+  const activeAudioSource = useMemo(
+    () => classifyAudioSource(activeAnthem?.audioUrl),
+    [activeAnthem?.audioUrl]
+  );
+
+  // Reset playback state when active track changes
+  useEffect(() => {
+    setAnthemAudioTime(0);
+    setAnthemDuration(0);
+    setAnthemError(null);
+    setAnthemLoading(false);
+    const el = audioRef.current;
+    if (!el) return;
+    if (activeAudioSource.kind === 'audio') {
+      el.src = activeAudioSource.src;
+      el.load();
+      if (isPlayingAnthem) {
+        setAnthemLoading(true);
+        el.play().catch(() => {
+          setIsPlayingAnthem(false);
+          setAnthemLoading(false);
+          setAnthemError(
+            isAr
+              ? 'تعذر تشغيل الصوت تلقائياً. اضغط على زر التشغيل أو تحقق من صلاحية الرابط.'
+              : 'Lecture impossible automatiquement. Cliquez sur Lecture ou vérifiez le lien.'
+          );
+        });
+      }
+    } else {
+      el.pause();
+      el.removeAttribute('src');
+      setIsPlayingAnthem(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeAnthem?.id, activeAudioSource.kind, activeAudioSource.kind === 'audio' ? activeAudioSource.src : '']);
+
+  // Keep mute synced cleanly
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.muted = anthemMuted;
+    }
+  }, [anthemMuted]);
+
+  // Stop audio when leaving anthems tab
+  useEffect(() => {
+    if (activeTab !== 'anthems' && audioRef.current) {
+      audioRef.current.pause();
+      setIsPlayingAnthem(false);
+    }
+  }, [activeTab]);
+
+  const handleTogglePlayAnthem = () => {
+    if (activeAudioSource.kind !== 'audio') return;
+    const el = audioRef.current;
+    if (!el) return;
+    if (isPlayingAnthem) {
+      el.pause();
+      setIsPlayingAnthem(false);
+      return;
+    }
+    setAnthemError(null);
+    setAnthemLoading(true);
+    if (!el.src || el.src !== activeAudioSource.src) {
+      el.src = activeAudioSource.src;
+      el.load();
+    }
+    el.play()
+      .then(() => {
+        setIsPlayingAnthem(true);
+        setAnthemLoading(false);
+      })
+      .catch(() => {
+        setIsPlayingAnthem(false);
+        setAnthemLoading(false);
+        setAnthemError(
+          isAr
+            ? 'تعذر تشغيل هذا الملف الصوتي مباشرة داخل المتصفح. قد يكون الرابط غير مباشر أو محمياً.'
+            : 'Impossible de lire ce fichier audio directement dans le navigateur.'
+        );
+      });
+  };
+
+  const handleSelectAnthem = (anthem: MemberContentRecord, autoPlay = true) => {
+    setAnthemError(null);
+    if (anthem.id === activeAnthem.id) {
+      if (classifyAudioSource(anthem.audioUrl).kind === 'audio') {
+        handleTogglePlayAnthem();
+      }
+      return;
+    }
+    setSelectedAnthemId(anthem.id);
+    const src = classifyAudioSource(anthem.audioUrl);
+    setIsPlayingAnthem(autoPlay && src.kind === 'audio');
+  };
 
   const filterBySearch = <
     T extends { title?: string; body?: string; titleAr?: string; summaryAr?: string; descriptionAr?: string }
@@ -611,6 +856,20 @@ export function MemberPortal({
       count: feed.notices.length,
       icon: SolidScoutDispatchIcon,
     },
+    {
+      id: 'notifications',
+      labelAr: 'الإشعارات',
+      labelFr: 'Notifications',
+      count: unreadCount > 0 ? unreadCount : undefined,
+      icon: SolidScoutDispatchIcon,
+    },
+    {
+      id: 'documents',
+      labelAr: 'الوثائق والشهادات',
+      labelFr: 'Documents',
+      count: memberDocs.length > 0 ? memberDocs.length : undefined,
+      icon: SolidDocumentIcon,
+    },
   ];
 
   // 4 equal Stat Cards matching the clean centered anatomy of the reference screenshot
@@ -718,6 +977,14 @@ export function MemberPortal({
       ltr: true,
     },
     {
+      icon: ShieldCheckIcon,
+      label: isAr ? 'جهة اتصال الطوارئ' : 'Contact d’urgence',
+      value:
+        [profile.emergencyContactName, profile.emergencyContactPhone].filter(Boolean).join(' · ') ||
+        '-',
+      ltr: false,
+    },
+    {
       icon: StarIcon,
       label: isAr ? 'الموهبة أو المجال' : 'Talent ou domaine',
       value: profile.talent || '-',
@@ -762,36 +1029,36 @@ export function MemberPortal({
           return (
             <article
               key={item.id}
-              className="bg-white border border-[#DCE4EE] rounded-2xl shadow-xs flex flex-col justify-between overflow-hidden transition-shadow hover:shadow-sm"
+              className="scout-glass-card-dark scout-top-accent-hover flex flex-col justify-between overflow-hidden"
             >
-              <div className="bg-[#073B70] text-white px-3.5 py-2 flex items-center justify-between gap-2 border-b-[2px] border-[#F47721]">
-                <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold truncate">
-                  <CardIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
-                  <span className="truncate">{item.categoryLabel || kindLabel}</span>
-                </span>
-                {item.refNumber && (
-                  <span className="font-mono text-[10.5px] font-bold text-white/85 tabular-nums shrink-0" dir="ltr">
-                    {item.refNumber}
+              <div className="scout-accent-bar" />
+              <div className="p-4 space-y-2 flex-1">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF2E8] border border-[#FCD9B8] px-2.5 py-0.5 text-[11px] font-[var(--font-display)] font-bold text-[#C4550B]">
+                    <CardIcon className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{item.categoryLabel || kindLabel}</span>
                   </span>
-                )}
-              </div>
-
-              <div className="p-3.5 space-y-1.5 flex-1">
+                  {item.refNumber && (
+                    <span className="font-mono text-[10.5px] font-bold text-[#073B70]/70 tabular-nums shrink-0" dir="ltr">
+                      {item.refNumber}
+                    </span>
+                  )}
+                </div>
                 {item.dateLabel && (
                   <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#52657A] tabular-nums">
                     <SolidCalendarEventsIcon className="w-3 h-3 text-[#F47721]" />
                     <span>{item.dateLabel}</span>
                   </p>
                 )}
-                <h3 className="font-[var(--font-display)] font-extrabold text-[13.5px] sm:text-[14.5px] text-[#073B70] leading-snug">
+                <h3 className="font-[var(--font-display)] font-extrabold text-[14px] sm:text-[15px] text-[#073B70] leading-snug">
                   {item.title}
                 </h3>
-                <p className="text-[12px] text-[#52657A] leading-relaxed line-clamp-4 whitespace-pre-line">
+                <p className="text-[12.5px] text-[#475569] leading-relaxed line-clamp-4 whitespace-pre-line">
                   {item.body}
                 </p>
               </div>
 
-              <div className="no-print px-3.5 py-2.5 border-t border-[#E5ECF4] bg-[#F8FAFC] flex items-center justify-between gap-2">
+              <div className="no-print px-4 py-2.5 border-t border-[#E2E8F0]/80 bg-white/50 flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -803,7 +1070,7 @@ export function MemberPortal({
                       kindLabel,
                     })
                   }
-                  className="scout-btn scout-btn-navy min-h-[32px] px-3 text-[11.5px] rounded-lg"
+                  className="scout-btn scout-btn-navy min-h-[32px] px-3 text-[11.5px] rounded-full"
                 >
                   <EyeIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{isAr ? 'قراءة التفاصيل' : 'Lire'}</span>
@@ -814,7 +1081,7 @@ export function MemberPortal({
                     onClick={() => copyText(`${item.title}\n\n${item.body}`)}
                     title={isAr ? 'نسخ' : 'Copier'}
                     aria-label={isAr ? 'نسخ' : 'Copier'}
-                    className="w-8 h-8 rounded-lg border border-[#DCE4EE] bg-white text-[#073B70] hover:bg-[#F3F6FA] inline-flex items-center justify-center cursor-pointer"
+                    className="w-8 h-8 rounded-full border border-[#CBD5E1] bg-white/90 text-[#073B70] hover:border-[#F47721] hover:text-[#C4550B] inline-flex items-center justify-center cursor-pointer transition-colors"
                   >
                     <CopyIcon className="w-3.5 h-3.5" />
                   </button>
@@ -825,7 +1092,7 @@ export function MemberPortal({
                       rel="noreferrer"
                       title={isAr ? 'استماع' : 'Écouter'}
                       aria-label={isAr ? 'استماع' : 'Écouter'}
-                      className="w-8 h-8 rounded-lg border border-[#F47721]/35 bg-[#FEF2E8] text-[#C4550B] hover:bg-[#F47721] hover:text-white inline-flex items-center justify-center transition-colors"
+                      className="w-8 h-8 rounded-full border border-[#F47721]/35 bg-[#FEF2E8] text-[#C4550B] hover:bg-[#F47721] hover:text-white inline-flex items-center justify-center transition-colors"
                     >
                       <Volume2Icon className="w-3.5 h-3.5" />
                     </a>
@@ -840,9 +1107,12 @@ export function MemberPortal({
   };
 
   return (
-    <div className="min-h-[calc(100dvh-60px)] bg-[#F3F6FA] relative overflow-x-hidden flex flex-col justify-between">
+    <div className="min-h-[calc(100dvh-60px)] scout-section-canvas relative overflow-x-hidden flex flex-col justify-between">
+      <div className="absolute inset-0 zellij-pattern opacity-[0.03] pointer-events-none" aria-hidden="true" />
+      <div className="scout-edge-accent scout-edge-accent-top" aria-hidden="true" />
+      <div className="scout-edge-accent scout-edge-accent-bottom" aria-hidden="true" />
       {/* Main Centered Container */}
-      <div className="relative z-10 w-full max-w-[960px] mx-auto px-3 py-3.5 sm:px-5 sm:py-5 space-y-3 sm:space-y-4">
+      <div className="relative z-10 w-full max-w-[980px] mx-auto px-3 py-4 sm:px-5 sm:py-6 space-y-3.5 sm:space-y-4">
         {/* ==================== TOP OFFICIAL PORTAL HEADER ==================== */}
         <header className="no-print flex items-center justify-between gap-2 pt-1">
           {/* Official Organization Logo + Name (Start) */}
@@ -920,8 +1190,9 @@ export function MemberPortal({
         )}
 
         {/* ==================== 1. بطاقة المنخرط الرئيسية الفوق ==================== */}
-        <section className="print-card bg-white border border-[#DCE4EE] rounded-2xl shadow-xs p-3.5 sm:p-5">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-5">
+        <section className="print-card scout-card overflow-hidden">
+          <div className="scout-accent-bar" />
+          <div className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-5">
             {/* Start Zone: Avatar + Name + Code + Core Scout Info */}
             <div className="flex items-start gap-3 sm:gap-4 flex-1 min-w-0">
               <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#EEF2F7] border border-[#DCE4EE] overflow-hidden flex items-center justify-center shrink-0">
@@ -989,29 +1260,39 @@ export function MemberPortal({
             {/* Vertical Divider on Desktop */}
             <div className="h-px w-full md:h-16 md:w-px bg-[#E2E8F0] shrink-0" />
 
-            {/* End Zone: Active Status Pill + Dates + 2 Action Buttons */}
-            <div className="flex flex-col gap-2.5 md:w-[235px] shrink-0">
-              <div className="flex flex-wrap items-center justify-between gap-2 md:flex-col md:items-stretch">
-                <div className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#073B70] text-white px-3 py-1.5 text-[12px] font-extrabold shadow-xs">
-                  <CheckIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
-                  <span>{isAr ? 'منخرط نشط' : 'Adhérent actif'}</span>
-                </div>
-
-                <div className="flex flex-wrap md:flex-col gap-x-3 gap-y-0.5 text-[11px] sm:text-[11.5px] text-[#475569] tabular-nums">
-                  <p className="inline-flex items-center gap-1.5">
-                    <CalendarIcon className="w-3.5 h-3.5 text-[#073B70] shrink-0" />
-                    <span>
-                      {isAr ? 'تاريخ الانخراط :' : 'Adhésion :'}{' '}
-                      <strong className="text-[#073B70]">{formatDateDMY(profile.createdAtMs)}</strong>
-                    </span>
-                  </p>
-                  <p className="inline-flex items-center gap-1.5">
-                    <RotateCcwIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
-                    <span>
-                      {isAr ? 'آخر تحديث :' : 'Mise à jour :'}{' '}
-                      <strong className="text-[#073B70]">{formatDateDMY(profile.updatedAtMs)}</strong>
-                    </span>
-                  </p>
+            {/* End Zone: Real QR Code + Active Status Pill + Dates + 2 Action Buttons */}
+            <div className="flex flex-col sm:flex-row md:flex-col gap-2.5 md:w-[255px] shrink-0">
+              <div className="flex items-center gap-3">
+                {qrDataUrl && (
+                  <img
+                    src={qrDataUrl}
+                    alt={isAr ? 'رمز QR للبطاقة الرقمية' : 'QR Code carte membre'}
+                    width={64}
+                    height={64}
+                    className="w-16 h-16 rounded-lg border border-[#DCE4EE] bg-white p-1 shrink-0"
+                  />
+                )}
+                <div className="flex flex-col gap-1.5 flex-1 min-w-0">
+                  <div className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#073B70] text-white px-2.5 py-1 text-[11.5px] font-extrabold shadow-xs">
+                    <CheckIcon className="w-3.5 h-3.5 text-[#F47721] shrink-0" />
+                    <span>{isAr ? 'منخرط نشط' : 'Adhérent actif'}</span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 text-[10.5px] sm:text-[11px] text-[#475569] tabular-nums">
+                    <p className="inline-flex items-center gap-1 truncate">
+                      <CalendarIcon className="w-3 h-3 text-[#073B70] shrink-0" />
+                      <span>
+                        {isAr ? 'الانخراط:' : 'Adhésion:'}{' '}
+                        <strong className="text-[#073B70]">{formatDateDMY(profile.createdAtMs)}</strong>
+                      </span>
+                    </p>
+                    <p className="inline-flex items-center gap-1 truncate">
+                      <RotateCcwIcon className="w-3 h-3 text-[#F47721] shrink-0" />
+                      <span>
+                        {isAr ? 'التحديث:' : 'MAJ:'}{' '}
+                        <strong className="text-[#073B70]">{formatDateDMY(profile.updatedAtMs)}</strong>
+                      </span>
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -1050,9 +1331,17 @@ export function MemberPortal({
                 key={card.key}
                 type="button"
                 onClick={card.onClick}
-                className="bg-white border border-[#DCE4EE] rounded-xl shadow-xs hover:border-[#073B70]/40 hover:shadow-sm transition-all px-3 py-3 sm:py-3.5 min-h-[82px] sm:min-h-[96px] flex flex-col items-center justify-center text-center gap-1 cursor-pointer"
+                className="scout-card scout-top-accent-hover px-3 py-3.5 sm:py-4 min-h-[92px] sm:min-h-[108px] flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer"
               >
-                <Icon className={`w-5 h-5 sm:w-6 sm:h-6 shrink-0 ${isOrange ? 'text-[#F47721]' : 'text-[#073B70]'}`} />
+                <div
+                  className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center border shrink-0 ${
+                    isOrange
+                      ? 'bg-[#FEF2E8] border-[#FCD9B8] text-[#F47721]'
+                      : 'bg-[#EBF2FA] border-[#C9D8EA] text-[#073B70]'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                </div>
                 <span className="font-[var(--font-display)] font-black text-[18px] sm:text-[22px] text-[#073B70] leading-none tabular-nums mt-0.5">
                   {card.value}
                 </span>
@@ -1065,11 +1354,11 @@ export function MemberPortal({
         </section>
 
         {/* ==================== 3. شريط التبويبات الأفقي الموحد ==================== */}
-        <div className="no-print bg-white border border-[#DCE4EE] rounded-xl p-1 shadow-xs">
+        <div className="no-print scout-card p-1.5">
           <div
             role="tablist"
             aria-label={isAr ? 'أقسام البوابة' : 'Navigation'}
-            className="flex flex-nowrap overflow-x-auto scout-tabs-scroll items-center divide-x divide-x-reverse divide-[#E2E8F0] lg:grid lg:grid-cols-6"
+            className="flex flex-nowrap overflow-x-auto scout-tabs-scroll items-center divide-x divide-x-reverse divide-[#E2E8F0]"
           >
             {navItems.map((tab) => {
               const Icon = tab.icon;
@@ -1112,8 +1401,9 @@ export function MemberPortal({
         {activeTab === 'profile' ? (
           <div className="space-y-3 sm:space-y-4">
             {/* بطاقة المعلومات الشخصية: رأس أزرق غامق + 2-column حقول بصناديق رمادية فاتحة */}
-            <article className="print-card bg-white border border-[#DCE4EE] rounded-2xl shadow-xs overflow-hidden">
-              <div className="bg-[#073B70] text-white px-4 py-2.5 flex items-center justify-between gap-2 border-b-[2.5px] border-[#F47721]">
+            <article className="print-card scout-card overflow-hidden">
+              <div className="scout-accent-bar" />
+              <div className="bg-gradient-to-l from-[#073B70] to-[#0B4F94] text-white px-4 py-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <UserCircleIcon className="w-4 h-4 text-[#F47721] shrink-0" />
                   <h2 className="font-[var(--font-display)] font-extrabold text-[14px] sm:text-[15px] truncate">
@@ -1154,9 +1444,10 @@ export function MemberPortal({
             {isEditingProfile && (
               <article
                 ref={editCardRef}
-                className="no-print bg-white border border-[#DCE4EE] rounded-2xl shadow-xs overflow-hidden scout-step-panel"
+                className="no-print scout-card overflow-hidden scout-step-panel"
               >
-                <div className="bg-[#073B70] text-white px-4 py-2.5 flex items-center justify-between gap-2 border-b-[2.5px] border-[#F47721]">
+                <div className="scout-accent-bar" />
+                <div className="bg-gradient-to-l from-[#073B70] to-[#0B4F94] text-white px-4 py-3 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <PencilIcon className="w-4 h-4 text-[#F47721] shrink-0" />
                     <h2 className="font-[var(--font-display)] font-extrabold text-[14px] sm:text-[15px]">
@@ -1313,6 +1604,27 @@ export function MemberPortal({
                       />
                     </div>
 
+                    <div>
+                      <label className="scout-label">{isAr ? 'جهة اتصال للطوارئ' : 'Contact d’urgence'}</label>
+                      <input
+                        type="text"
+                        value={form.emergencyContactName}
+                        onChange={(e) => setForm((f) => ({ ...f, emergencyContactName: e.target.value }))}
+                        className="scout-input"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="scout-label">{isAr ? 'هاتف الطوارئ' : 'Tél. urgence'}</label>
+                      <input
+                        type="tel"
+                        dir="ltr"
+                        value={form.emergencyContactPhone}
+                        onChange={(e) => setForm((f) => ({ ...f, emergencyContactPhone: e.target.value }))}
+                        className="scout-input text-left"
+                      />
+                    </div>
+
                     <div className="sm:col-span-2">
                       <label className="scout-label">{isAr ? 'الموهبة أو المجال' : 'Talent ou domaine'}</label>
                       <input
@@ -1350,8 +1662,9 @@ export function MemberPortal({
             )}
 
             {/* بطاقة آخر الأنشطة والأخبار */}
-            <section className="no-print bg-white border border-[#DCE4EE] rounded-2xl shadow-xs overflow-hidden">
-              <div className="bg-[#073B70] text-white px-4 py-2.5 flex items-center justify-between gap-2 border-b-[2.5px] border-[#F47721]">
+            <section className="no-print scout-card overflow-hidden">
+              <div className="scout-accent-bar" />
+              <div className="bg-gradient-to-l from-[#073B70] to-[#0B4F94] text-white px-4 py-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <SolidMegaphoneIcon className="w-4 h-4 text-[#F47721] shrink-0" />
                   <h2 className="font-[var(--font-display)] font-extrabold text-[14px] sm:text-[15px] truncate">
@@ -1426,8 +1739,9 @@ export function MemberPortal({
             </section>
 
             {/* بطاقة تغيير كلمة المرور */}
-            <article className="no-print bg-white border border-[#DCE4EE] rounded-2xl shadow-xs overflow-hidden">
-              <div className="bg-[#073B70] text-white px-4 py-2.5 flex items-center gap-2 border-b-[2.5px] border-[#F47721]">
+            <article className="no-print scout-card overflow-hidden">
+              <div className="scout-accent-bar" />
+              <div className="bg-gradient-to-l from-[#073B70] to-[#0B4F94] text-white px-4 py-3 flex items-center gap-2">
                 <LockIcon className="w-4 h-4 text-[#F47721] shrink-0" />
                 <h2 className="font-[var(--font-display)] font-extrabold text-[14px] sm:text-[15px]">
                   {isAr ? 'تغيير كلمة المرور' : 'Changer le mot de passe'}
@@ -1522,92 +1836,360 @@ export function MemberPortal({
                 </div>
               </form>
             </article>
+
+            {/* بطاقة طلب تعديل البيانات الحساسة (تخضع لموافقة الإدارة) */}
+            <article className="no-print scout-card overflow-hidden">
+              <div className="scout-accent-bar" />
+              <div className="bg-gradient-to-l from-[#073B70] to-[#0B4F94] text-white px-4 py-3 flex items-center gap-2">
+                <ShieldCheckIcon className="w-4 h-4 text-[#F47721] shrink-0" />
+                <h2 className="font-[var(--font-display)] font-extrabold text-[14px] sm:text-[15px]">
+                  {isAr ? 'طلب تعديل بيانات حساسة' : 'Demande de modification sensible'}
+                </h2>
+              </div>
+              <div className="p-3.5 sm:p-5 space-y-4">
+                <form onSubmit={handleSubmitProfileChange} className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                  <div>
+                    <label className="scout-label">{isAr ? 'البيان المراد تعديله' : 'Champ à modifier'}</label>
+                    <select
+                      value={changeField}
+                      onChange={(e) => setChangeField(e.target.value as SensitiveProfileField)}
+                      className="scout-input"
+                    >
+                      {SENSITIVE_PROFILE_FIELDS.map((f) => (
+                        <option key={f.key} value={f.key}>
+                          {isAr ? f.ar : f.fr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="scout-label">{isAr ? 'القيمة الجديدة المطلوبة *' : 'Nouvelle valeur *'}</label>
+                    <input
+                      type="text"
+                      required
+                      value={changeNewValue}
+                      onChange={(e) => setChangeNewValue(e.target.value)}
+                      placeholder={isAr ? 'أدخل القيمة الجديدة...' : 'Nouvelle valeur...'}
+                      className="scout-input"
+                    />
+                  </div>
+                  <div>
+                    <label className="scout-label">{isAr ? 'سبب التعديل (اختياري)' : 'Motif (optionnel)'}</label>
+                    <input
+                      type="text"
+                      value={changeReason}
+                      onChange={(e) => setChangeReason(e.target.value)}
+                      placeholder={isAr ? 'مثال: تصحيح خطأ إملائي' : 'Ex : correction'}
+                      className="scout-input"
+                    />
+                  </div>
+                  <div className="sm:col-span-3 flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={changeBusy}
+                      className="scout-btn scout-btn-primary min-h-[36px] px-4 text-[12px] rounded-lg"
+                    >
+                      {changeBusy ? (
+                        <SpinnerIcon className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <SendIcon className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{isAr ? 'إرسال الطلب للإدارة' : 'Envoyer la demande'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                {changeRequests.length > 0 && (
+                  <div className="pt-3 border-t border-[#E2E8F0] space-y-2">
+                    <p className="text-[12px] font-bold text-[#073B70]">
+                      {isAr ? 'سجل طلباتك السابقة:' : 'Historique de vos demandes :'}
+                    </p>
+                    <div className="space-y-1.5">
+                      {changeRequests.map((req) => {
+                        const meta = SENSITIVE_PROFILE_FIELDS.find((f) => f.key === req.fieldName);
+                        return (
+                          <div
+                            key={req.id}
+                            className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+                          >
+                            <div>
+                              <strong className="text-[#073B70]">
+                                {meta ? (isAr ? meta.ar : meta.fr) : req.fieldName}:
+                              </strong>{' '}
+                              <span className="text-slate-500">{req.oldValue || '—'}</span> →{' '}
+                              <strong className="text-[#073B70]">{req.newValue}</strong>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold border ${
+                                req.status === 'approved'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : req.status === 'rejected'
+                                  ? 'bg-red-50 text-red-700 border-red-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {req.status === 'approved'
+                                ? isAr
+                                  ? 'مقبول'
+                                  : 'Approuvé'
+                                : req.status === 'rejected'
+                                ? isAr
+                                  ? 'مرفوض'
+                                  : 'Refusé'
+                                : isAr
+                                ? 'قيد المراجعة'
+                                : 'En attente'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </article>
           </div>
         ) : activeTab === 'anthems' ? (
-          /* ==================== ANTHEMS TAB (أناشيد MP3 - Clean Light Theme with Audio) ==================== */
+          /* ==================== ANTHEMS TAB (مشغّل الأناشيد المصلح) ==================== */
           <div className="space-y-4">
-            <article className="bg-white border border-[#DCE4EE] rounded-2xl shadow-xs overflow-hidden">
+            <article className="scout-card overflow-hidden">
+              <div className="scout-accent-bar" />
               {/* Header */}
-              <div className="bg-[#073B70] text-white px-4 py-3 flex items-center justify-between border-b-[2.5px] border-[#F47721]">
-                <div className="flex items-center gap-2">
-                  <SolidScoutAnthemIcon className="w-5 h-5 text-[#F47721]" />
-                  <h2 className="font-[var(--font-display)] font-black text-[16px] sm:text-[18px]">
-                    {isAr ? 'الأناشيد الكشفية (أناشيد MP3)' : 'Chants scouts MP3'}
+              <div className="bg-gradient-to-l from-[#073B70] to-[#0B4F94] text-white px-4 py-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <SolidScoutAnthemIcon className="w-5 h-5 text-[#F47721] shrink-0" />
+                  <h2 className="font-[var(--font-display)] font-black text-[16px] sm:text-[18px] truncate">
+                    {isAr ? 'الأناشيد الكشفية' : 'Chants scouts'}
                   </h2>
                 </div>
-                <span className="text-xs font-mono bg-[#F47721] text-white px-2.5 py-0.5 rounded-md font-bold">
-                  MP3 AUDIO
+                <span className="text-[11px] font-mono bg-[#F47721] text-white px-2.5 py-0.5 rounded-full font-bold shrink-0">
+                  {activeAudioSource.kind === 'youtube'
+                    ? 'YOUTUBE'
+                    : activeAudioSource.kind === 'gdrive'
+                    ? 'DRIVE AUDIO'
+                    : activeAudioSource.kind === 'audio'
+                    ? 'MP3 AUDIO'
+                    : isAr
+                    ? 'كلمات'
+                    : 'PAROLES'}
                 </span>
               </div>
 
-              {/* Active Audio Player Box - Clean Light Theme */}
-              <div className="p-4 sm:p-5 bg-[#F8FAFC] border-b border-[#E2E8F0] space-y-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-[var(--font-display)] font-extrabold text-[15px] sm:text-[17px] text-[#073B70] truncate">
-                    {activeAnthem.refNumber}. {activeAnthem.title}
-                  </p>
-                  <div className="flex items-center gap-1.5 font-mono text-xs text-[#52657A] tabular-nums shrink-0">
-                    <span>{Math.floor(anthemAudioTime / 60)}:{String(Math.floor(anthemAudioTime % 60)).padStart(2, '0')}</span>
-                    <span>/</span>
-                    <span>6:05</span>
+              {/* Active Audio / Video Player Box */}
+              <div className="p-4 sm:p-5 bg-white/75 border-b border-[#E2E8F0] space-y-3.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="min-w-0">
+                    <span className="inline-flex items-center rounded-full bg-[#FEF2E8] border border-[#FCD9B8] px-2.5 py-0.5 text-[11px] font-bold text-[#C4550B] mb-1">
+                      {activeAnthem.categoryLabel || (isAr ? 'نشيد كشفي' : 'Chant scout')}
+                    </span>
+                    <p className="font-[var(--font-display)] font-extrabold text-[15px] sm:text-[17px] text-[#073B70] truncate">
+                      {activeAnthem.refNumber ? `${activeAnthem.refNumber}. ` : ''}
+                      {activeAnthem.title}
+                    </p>
                   </div>
+                  {activeAudioSource.kind === 'audio' && (
+                    <div className="flex items-center gap-1.5 font-mono text-xs text-[#475569] tabular-nums shrink-0 bg-[#F1F5F9] px-2.5 py-1 rounded-full border border-[#DCE4EE]">
+                      <span>{formatAudioTime(anthemAudioTime)}</span>
+                      <span>/</span>
+                      <span>{anthemDuration > 0 ? formatAudioTime(anthemDuration) : '--:--'}</span>
+                    </div>
+                  )}
                 </div>
 
-                {/* Progress Bar */}
-                <div className="w-full bg-[#E2E8F0] h-2 rounded-full overflow-hidden">
-                  <div className="bg-[#F47721] h-full transition-all duration-300" style={{ width: `${Math.min(100, (anthemAudioTime / 365) * 100)}%` }} />
-                </div>
-
-                {/* Player Controls Bar */}
-                <div className="bg-white border border-[#DCE4EE] rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
-                  <div className="flex items-center gap-2 text-[#073B70]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const idx = mergedAnthems.findIndex((a) => a.id === activeAnthem.id);
-                        const prev = mergedAnthems[(idx - 1 + mergedAnthems.length) % mergedAnthems.length];
-                        setSelectedAnthemId(prev.id);
-                        setIsPlayingAnthem(true);
-                      }}
-                      className="w-9 h-9 rounded-lg hover:bg-[#F3F6FA] flex items-center justify-center text-[#073B70] cursor-pointer"
-                      title={isAr ? 'النشيد السابق' : 'Précédent'}
-                    >
-                      <ArrowRightIcon className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsPlayingAnthem((p) => !p)}
-                      className="w-11 h-11 rounded-full bg-[#F47721] text-white hover:bg-[#e06718] flex items-center justify-center shadow-md cursor-pointer transition-transform active:scale-95"
-                      aria-label={isPlayingAnthem ? 'Pause' : 'Play'}
-                    >
-                      {isPlayingAnthem ? <PauseIcon className="w-5 h-5" /> : <PlayIcon className="w-5 h-5 ms-0.5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const idx = mergedAnthems.findIndex((a) => a.id === activeAnthem.id);
-                        const next = mergedAnthems[(idx + 1) % mergedAnthems.length];
-                        setSelectedAnthemId(next.id);
-                        setIsPlayingAnthem(true);
-                      }}
-                      className="w-9 h-9 rounded-lg hover:bg-[#F3F6FA] flex items-center justify-center text-[#073B70] cursor-pointer"
-                      title={isAr ? 'النشيد الموالي' : 'Suivant'}
-                    >
-                      <ArrowLeftIcon className="w-4 h-4" />
-                    </button>
+                {/* Embedded YouTube Player */}
+                {activeAudioSource.kind === 'youtube' && (
+                  <div className="space-y-2">
+                    <div className="aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-[#DCE4EE] shadow-sm">
+                      <iframe
+                        key={activeAudioSource.embedUrl}
+                        src={activeAudioSource.embedUrl}
+                        title={activeAnthem.title}
+                        className="w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <a
+                        href={activeAudioSource.externalUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11.5px] font-bold text-[#C4550B] hover:underline"
+                      >
+                        {isAr ? 'فتح على YouTube ↗' : 'Ouvrir sur YouTube ↗'}
+                      </a>
+                    </div>
                   </div>
+                )}
 
-                  <div className="flex items-center gap-2">
-                    <Volume2Icon className="w-4 h-4 text-emerald-600" />
-                    <span className="text-[11.5px] font-bold text-[#52657A] hidden sm:inline">
-                      {isAr ? 'جودة صوتية عالية' : 'Haute qualité'}
+                {/* Embedded Google Drive Player */}
+                {activeAudioSource.kind === 'gdrive' && (
+                  <div className="space-y-2">
+                    <div className="w-full rounded-xl overflow-hidden bg-white border border-[#DCE4EE] shadow-sm">
+                      <iframe
+                        key={activeAudioSource.embedUrl}
+                        src={activeAudioSource.embedUrl}
+                        title={activeAnthem.title}
+                        className="w-full h-[140px] border-0"
+                        allow="autoplay"
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <a
+                        href={activeAudioSource.externalUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11.5px] font-bold text-[#C4550B] hover:underline"
+                      >
+                        {isAr ? 'فتح الملف في نافذة جديدة ↗' : 'Ouvrir dans un onglet ↗'}
+                      </a>
+                    </div>
+                  </div>
+                )}
+
+                {/* Direct HTML5 Audio Player (MP3 / OGG / WAV / M4A / uploaded file) */}
+                {activeAudioSource.kind === 'audio' && (
+                  <div className="space-y-3">
+                    {/* Interactive Seek Bar */}
+                    <input
+                      type="range"
+                      min={0}
+                      max={anthemDuration > 0 ? anthemDuration : 100}
+                      step={0.5}
+                      value={anthemDuration > 0 ? Math.min(anthemAudioTime, anthemDuration) : 0}
+                      disabled={anthemDuration <= 0}
+                      aria-label={isAr ? 'شريط التقديم الصوتي' : 'Progression audio'}
+                      onChange={(e) => {
+                        const next = Number(e.target.value);
+                        setAnthemAudioTime(next);
+                        if (audioRef.current) {
+                          audioRef.current.currentTime = next;
+                        }
+                      }}
+                      className="w-full accent-[#F47721] cursor-pointer h-2 rounded-full"
+                    />
+
+                    {/* Player Controls Bar */}
+                    <div className="bg-white border border-[#DCE4EE] rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 shadow-2xs">
+                      <div className="flex items-center gap-2 text-[#073B70]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idx = mergedAnthems.findIndex((a) => a.id === activeAnthem.id);
+                            const prev = mergedAnthems[(idx - 1 + mergedAnthems.length) % mergedAnthems.length];
+                            handleSelectAnthem(prev, true);
+                          }}
+                          className="w-9 h-9 rounded-full hover:bg-[#F3F6FA] flex items-center justify-center text-[#073B70] cursor-pointer"
+                          title={isAr ? 'النشيد السابق' : 'Précédent'}
+                        >
+                          <ArrowRightIcon className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleTogglePlayAnthem}
+                          disabled={anthemLoading}
+                          className="w-11 h-11 rounded-full bg-[#F47721] text-white hover:bg-[#E06512] flex items-center justify-center shadow-[0_6px_16px_rgba(244,119,33,0.35)] cursor-pointer transition-transform active:scale-95"
+                          aria-label={isPlayingAnthem ? 'Pause' : 'Play'}
+                        >
+                          {anthemLoading ? (
+                            <SpinnerIcon className="w-5 h-5 animate-spin" />
+                          ) : isPlayingAnthem ? (
+                            <PauseIcon className="w-5 h-5" />
+                          ) : (
+                            <PlayIcon className="w-5 h-5 ms-0.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idx = mergedAnthems.findIndex((a) => a.id === activeAnthem.id);
+                            const next = mergedAnthems[(idx + 1) % mergedAnthems.length];
+                            handleSelectAnthem(next, true);
+                          }}
+                          className="w-9 h-9 rounded-full hover:bg-[#F3F6FA] flex items-center justify-center text-[#073B70] cursor-pointer"
+                          title={isAr ? 'النشيد الموالي' : 'Suivant'}
+                        >
+                          <ArrowLeftIcon className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAnthemMuted((m) => !m)}
+                          className={`inline-flex items-center gap-1.5 text-[11.5px] font-bold px-2.5 py-1 rounded-full border cursor-pointer transition-colors ${
+                            anthemMuted
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          <Volume2Icon className="w-3.5 h-3.5" />
+                          <span>
+                            {anthemMuted
+                              ? isAr
+                                ? 'مكتوم'
+                                : 'Muet'
+                              : anthemLoading
+                              ? isAr
+                                ? 'جاري التحميل...'
+                                : 'Chargement...'
+                              : isPlayingAnthem
+                              ? isAr
+                                ? 'يشتغل الآن'
+                                : 'Lecture'
+                              : isAr
+                              ? 'جاهز للتشغيل'
+                              : 'Prêt'}
+                          </span>
+                        </button>
+                        {!activeAudioSource.isDataUrl && (
+                          <a
+                            href={activeAudioSource.src}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="hidden sm:inline-flex items-center text-[11px] font-bold text-[#073B70] hover:text-[#C4550B]"
+                          >
+                            {isAr ? 'فتح ↗' : 'Ouvrir ↗'}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    {anthemError && (
+                      <ScoutAlert variant="warning">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>{anthemError}</span>
+                          {!activeAudioSource.isDataUrl && (
+                            <a
+                              href={activeAudioSource.src}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="scout-btn scout-btn-primary min-h-[28px] px-3 text-[11px]"
+                            >
+                              {isAr ? 'فتح الرابط مباشرة' : 'Ouvrir le lien'}
+                            </a>
+                          )}
+                        </div>
+                      </ScoutAlert>
+                    )}
+                  </div>
+                )}
+
+                {/* Lyrics-Only Honest Notice */}
+                {activeAudioSource.kind === 'none' && (
+                  <div className="rounded-xl bg-[#FFF8F2] border border-[#FCD9B8] px-4 py-3 flex items-center gap-2.5 text-[12.5px] font-semibold text-[#C4550B]">
+                    <Volume2Icon className="w-4 h-4 shrink-0 opacity-75" />
+                    <span>
+                      {isAr
+                        ? 'هذا النشيد متوفر حالياً بالكلمات فقط. يمكن للإدارة إرفاق ملف MP3 أو رابط YouTube / Google Drive من لوحة التحكم لتشغيله هنا.'
+                        : 'Ce chant est actuellement disponible en paroles uniquement. L’administration peut joindre un MP3 ou lien YouTube / Drive.'}
                     </span>
                   </div>
-                </div>
+                )}
 
                 {/* Lyrics Section */}
-                <div className="bg-white border border-[#DCE4EE] rounded-xl p-4 sm:p-5 max-h-[260px] overflow-y-auto space-y-2 shadow-2xs">
-                  <p className="text-[11.5px] font-bold text-[#C4550B] uppercase tracking-wider">
+                <div className="bg-white/95 border border-[#DCE4EE] rounded-xl p-4 sm:p-5 max-h-[260px] overflow-y-auto space-y-2 shadow-2xs">
+                  <p className="text-[11.5px] font-bold text-[#C4550B]">
                     {isAr ? 'كلمات النشيد الكشفي' : 'Paroles de l’hymne'}
                   </p>
                   <p className="text-[14px] sm:text-[14.5px] leading-[2.0] text-[#1E293B] whitespace-pre-line font-[var(--font-display)]">
@@ -1616,65 +2198,108 @@ export function MemberPortal({
                 </div>
               </div>
 
-              {/* Hidden HTML5 Audio Element for real playback with fallback */}
+              {/* Real HTML5 Audio Element controlled safely via audioRef */}
               <audio
-                ref={(el) => {
-                  if (!el) return;
-                  if (isPlayingAnthem) {
-                    el.play().catch(() => setIsPlayingAnthem(false));
+                ref={audioRef}
+                preload="metadata"
+                onLoadedMetadata={(e) => {
+                  const dur = (e.currentTarget as HTMLAudioElement).duration;
+                  if (Number.isFinite(dur) && dur > 0) setAnthemDuration(dur);
+                }}
+                onCanPlay={() => setAnthemLoading(false)}
+                onWaiting={() => {
+                  if (isPlayingAnthem) setAnthemLoading(true);
+                }}
+                onPlaying={() => {
+                  setAnthemLoading(false);
+                  setIsPlayingAnthem(true);
+                  setAnthemError(null);
+                }}
+                onPause={() => setIsPlayingAnthem(false)}
+                onTimeUpdate={(e) => {
+                  setAnthemAudioTime((e.currentTarget as HTMLAudioElement).currentTime);
+                }}
+                onEnded={() => {
+                  const idx = mergedAnthems.findIndex((a) => a.id === activeAnthem.id);
+                  const next = mergedAnthems[(idx + 1) % mergedAnthems.length];
+                  if (next && next.id !== activeAnthem.id && classifyAudioSource(next.audioUrl).kind === 'audio') {
+                    setSelectedAnthemId(next.id);
+                    setIsPlayingAnthem(true);
                   } else {
-                    el.pause();
+                    setIsPlayingAnthem(false);
                   }
                 }}
-                src={activeAnthem.audioUrl || 'https://actions.google.com/sounds/v1/ambiences/morning_birds.ogg'}
-                onEnded={() => setIsPlayingAnthem(false)}
-                onTimeUpdate={(e) => {
-                  const t = (e.target as HTMLAudioElement).currentTime;
-                  setAnthemAudioTime(t);
+                onError={() => {
+                  setAnthemLoading(false);
+                  setIsPlayingAnthem(false);
+                  if (activeAudioSource.kind === 'audio') {
+                    setAnthemError(
+                      isAr
+                        ? 'تعذر تحميل الملف الصوتي. تأكد من أن الرابط مباشر وقابل للتشغيل (MP3 / OGG / M4A).'
+                        : 'Erreur de chargement du fichier audio. Vérifiez que le lien est valide.'
+                    );
+                  }
                 }}
               />
 
               {/* Playlist of Anthems */}
-              <div className="divide-y divide-[#E2E8F0] bg-white">
+              <div className="divide-y divide-[#E2E8F0]/80 bg-white/70">
                 {mergedAnthems.map((anthem) => {
                   const isSelected = anthem.id === activeAnthem.id;
+                  const rowSource = classifyAudioSource(anthem.audioUrl);
                   return (
                     <button
                       key={anthem.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedAnthemId(anthem.id);
-                        setIsPlayingAnthem(true);
-                      }}
+                      onClick={() => handleSelectAnthem(anthem, true)}
                       className={`w-full px-4 py-3.5 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer ${
-                        isSelected ? 'bg-[#EBF2FA] text-[#073B70] border-s-4 border-[#F47721]' : 'text-[#1E293B] hover:bg-[#F8FAFC]'
+                        isSelected
+                          ? 'bg-[#EBF2FA]/90 text-[#073B70] border-s-4 border-[#F47721]'
+                          : 'text-[#1E293B] hover:bg-white/90'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-mono font-bold shrink-0 ${
-                          isSelected ? 'bg-[#F47721] text-white' : 'bg-[#E2E8F0] text-[#52657A]'
-                        }`}>
-                          {anthem.refNumber}
+                        <span
+                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-mono font-bold shrink-0 ${
+                            isSelected ? 'bg-[#F47721] text-white' : 'bg-[#E2E8F0] text-[#52657A]'
+                          }`}
+                        >
+                          {anthem.refNumber || '♪'}
                         </span>
                         <div className="min-w-0">
                           <p className="font-[var(--font-display)] font-bold text-[13.5px] sm:text-[14px] truncate">
                             {anthem.title}
                           </p>
                           <p className="text-[11px] text-[#52657A] truncate">
-                            {anthem.categoryLabel}
+                            {anthem.categoryLabel || (isAr ? 'نشيد كشفي' : 'Chant scout')}
+                            {rowSource.kind !== 'none'
+                              ? rowSource.kind === 'youtube'
+                                ? ' · YouTube'
+                                : rowSource.kind === 'gdrive'
+                                ? ' · Google Drive'
+                                : isAr
+                                ? ' · صوت مرفق'
+                                : ' · Audio'
+                              : isAr
+                              ? ' · كلمات فقط'
+                              : ' · Paroles'}
                           </p>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
                         {isSelected && isPlayingAnthem ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
                             <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                            <span>{isAr ? 'يشتغل الان' : 'Lecture'}</span>
+                            <span>{isAr ? 'يشتغل الآن' : 'Lecture'}</span>
+                          </span>
+                        ) : rowSource.kind !== 'none' ? (
+                          <span className="w-8 h-8 rounded-full bg-[#FEF2E8] border border-[#FCD9B8] text-[#C4550B] inline-flex items-center justify-center">
+                            <PlayIcon className="w-3.5 h-3.5 ms-0.5" />
                           </span>
                         ) : (
-                          <span className="text-[#52657A] hover:text-[#073B70]">
-                            <Volume2Icon className="w-4 h-4" />
+                          <span className="text-[11px] font-semibold text-[#64748B]">
+                            {isAr ? 'قراءة' : 'Lire'}
                           </span>
                         )}
                       </div>
@@ -1687,7 +2312,7 @@ export function MemberPortal({
         ) : (
           <div className="space-y-3">
             {/* Search Bar */}
-            <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-white border border-[#DCE4EE] rounded-xl px-3 py-2.5 shadow-xs">
+            <div className="no-print scout-card flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 px-3.5 py-2.5">
               <div className="relative flex-1 w-full sm:max-w-md">
                 <SearchIcon className="w-3.5 h-3.5 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
                 <input
@@ -1735,10 +2360,10 @@ export function MemberPortal({
                     return (
                       <article
                         key={news.id}
-                        className="bg-white border border-[#DCE4EE] rounded-2xl shadow-xs overflow-hidden flex flex-col justify-between transition-shadow hover:shadow-sm"
+                        className="scout-glass-card-dark scout-top-accent-hover overflow-hidden flex flex-col justify-between"
                       >
                         {news.imageUrl ? (
-                          <div className="aspect-[16/9] bg-[#073B70] overflow-hidden shrink-0">
+                          <div className="aspect-[16/9] bg-[#EDF3FA] overflow-hidden shrink-0">
                             <img
                               src={news.imageUrl}
                               alt={title}
@@ -1749,33 +2374,29 @@ export function MemberPortal({
                             />
                           </div>
                         ) : (
-                          <div className="bg-[#073B70] text-white px-3.5 py-2 flex items-center justify-between gap-2 border-b-[2px] border-[#F47721]">
-                            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold">
-                              <SolidMegaphoneIcon className="w-3.5 h-3.5 text-[#F47721]" />
-                              <span>{tag}</span>
-                            </span>
-                            <span className="text-[11px] text-white/85 tabular-nums">{news.dateLabel}</span>
-                          </div>
+                          <div className="scout-accent-bar" />
                         )}
 
-                        <div className="p-3.5 flex flex-col justify-between gap-3 flex-1">
-                          <div className="space-y-1.5">
-                            {news.imageUrl && (
-                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#52657A] tabular-nums">
-                                <span className="font-bold text-[#C4550B]">{tag}</span>
-                                <span>·</span>
-                                <span>{news.dateLabel}</span>
-                              </div>
-                            )}
-                            <h3 className="font-[var(--font-display)] font-extrabold text-[13.5px] sm:text-[14.5px] text-[#073B70] leading-snug">
+                        <div className="p-4 flex flex-col justify-between gap-3 flex-1">
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-2 text-[11.5px] font-semibold text-[#475569] tabular-nums flex-wrap">
+                              <span className="rounded-full bg-[#FEF2E8] border border-[#FCD9B8] px-2.5 py-0.5 font-[var(--font-display)] font-bold text-[#C4550B]">
+                                {tag}
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <SolidCalendarEventsIcon className="w-3 h-3 text-[#64748B]" />
+                                {news.dateLabel}
+                              </span>
+                            </div>
+                            <h3 className="font-[var(--font-display)] font-extrabold text-[14.5px] text-[#073B70] leading-snug">
                               {title}
                             </h3>
-                            <p className="text-[12px] text-[#52657A] leading-relaxed line-clamp-3">
+                            <p className="text-[12.5px] text-[#475569] leading-relaxed line-clamp-3">
                               {summary}
                             </p>
                           </div>
 
-                          <div className="no-print pt-2 border-t border-[#E5ECF4] flex items-center justify-between gap-2">
+                          <div className="no-print pt-2.5 border-t border-[#E2E8F0] flex items-center justify-between gap-2">
                             <button
                               type="button"
                               onClick={() =>
@@ -1787,7 +2408,7 @@ export function MemberPortal({
                                   kindLabel: isAr ? 'خبر وإعلان' : 'Actualité',
                                 })
                               }
-                              className="scout-btn scout-btn-navy min-h-[32px] px-3 text-[11.5px] rounded-lg"
+                              className="scout-btn scout-btn-navy min-h-[32px] px-3.5 text-[11.5px] rounded-full"
                             >
                               <EyeIcon className="w-3.5 h-3.5 shrink-0" />
                               <span>{isAr ? 'قراءة الإعلان' : 'Lire'}</span>
@@ -1797,7 +2418,7 @@ export function MemberPortal({
                               onClick={() => copyText(`${title}\n\n${summary}`)}
                               title={isAr ? 'نسخ' : 'Copier'}
                               aria-label={isAr ? 'نسخ' : 'Copier'}
-                              className="w-8 h-8 rounded-lg border border-[#DCE4EE] bg-white text-[#073B70] hover:bg-[#F3F6FA] inline-flex items-center justify-center cursor-pointer"
+                              className="w-8 h-8 rounded-full border border-[#CBD5E1] bg-white/90 text-[#073B70] hover:border-[#F47721] hover:text-[#C4550B] inline-flex items-center justify-center cursor-pointer transition-colors"
                             >
                               <CopyIcon className="w-3.5 h-3.5" />
                             </button>
@@ -1822,6 +2443,118 @@ export function MemberPortal({
                 isAr ? 'لا توجد قرارات منشورة حالياً.' : 'Aucune décision publiée.',
                 SolidScoutDecreeIcon
               )
+            ) : activeTab === 'notifications' ? (
+              <div className="scout-card overflow-hidden">
+                <div className="scout-accent-bar" />
+                <div className="bg-gradient-to-l from-[#073B70] to-[#0B4F94] text-white px-4 py-3 flex items-center justify-between gap-2">
+                  <span className="font-[var(--font-display)] font-extrabold text-[14px]">
+                    {isAr ? `الإشعارات (${unreadCount} غير مقروء)` : `Notifications (${unreadCount})`}
+                  </span>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllRead}
+                      className="text-[11px] font-bold bg-white/15 hover:bg-[#F47721] px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                    >
+                      {isAr ? 'تحديد الكل كمقروء' : 'Tout marquer lu'}
+                    </button>
+                  )}
+                </div>
+                {notifications.length === 0 ? (
+                  <p className="p-8 text-center text-[13px] text-[#52657A]">
+                    {isAr ? 'لا توجد إشعارات حالياً.' : 'Aucune notification pour le moment.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#E2E8F0]">
+                    {notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        className={`p-4 flex items-start justify-between gap-3 ${
+                          n.isRead ? 'bg-white' : 'bg-[#FFF9F4]'
+                        }`}
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            {!n.isRead && (
+                              <span className="w-2 h-2 rounded-full bg-[#F47721] shrink-0" />
+                            )}
+                            <p className="font-bold text-[13.5px] text-[#073B70]">
+                              {isAr ? n.titleAr : n.titleFr || n.titleAr}
+                            </p>
+                          </div>
+                          <p className="text-[12.5px] text-[#334E68] leading-relaxed">
+                            {isAr ? n.bodyAr : n.bodyFr || n.bodyAr}
+                          </p>
+                          <p className="text-[11px] text-[#64748B] tabular-nums">
+                            {new Date(n.createdAtMs).toLocaleString(isAr ? 'ar-MA' : 'fr-FR')}
+                          </p>
+                        </div>
+                        {!n.isRead && (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkNotificationRead(n.id)}
+                            className="scout-btn scout-btn-outline min-h-[30px] px-2.5 text-[11px] shrink-0"
+                          >
+                            {isAr ? 'مقروء' : 'Lu'}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : activeTab === 'documents' ? (
+              <div className="scout-card overflow-hidden">
+                <div className="scout-accent-bar" />
+                <div className="bg-gradient-to-l from-[#073B70] to-[#0B4F94] text-white px-4 py-3">
+                  <span className="font-[var(--font-display)] font-extrabold text-[14px]">
+                    {isAr ? `الوثائق والشهادات الصادرة (${memberDocs.length})` : `Mes documents et certificats (${memberDocs.length})`}
+                  </span>
+                </div>
+                {memberDocs.length === 0 ? (
+                  <p className="p-8 text-center text-[13px] text-[#52657A]">
+                    {isAr ? 'لا توجد شهادات أو وثائق صادرة لحسابك بعد.' : 'Aucun document émis pour le moment.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#E2E8F0]">
+                    {memberDocs.map((doc) => (
+                      <div key={doc.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-lg bg-[#073B70]/10 text-[#073B70] flex items-center justify-center shrink-0">
+                            <FileTextIcon className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-[13.5px] text-[#073B70] truncate">
+                              {isAr ? doc.titleAr : doc.titleFr || doc.titleAr}
+                            </p>
+                            <p className="text-[11px] text-[#52657A]">
+                              {doc.fileName} · {new Date(doc.createdAtMs).toLocaleDateString(isAr ? 'ar-MA' : 'fr-FR')}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewMemberDoc(doc)}
+                            className="scout-btn scout-btn-outline min-h-[32px] px-2.5 text-[11.5px]"
+                          >
+                            <EyeIcon className="w-3.5 h-3.5" />
+                            <span>{isAr ? 'معاينة' : 'Voir'}</span>
+                          </button>
+                          <a
+                            href={doc.fileDataUrl}
+                            download={doc.fileName}
+                            className="scout-btn scout-btn-primary min-h-[32px] px-2.5 text-[11.5px]"
+                          >
+                            <DownloadIcon className="w-3.5 h-3.5" />
+                            <span>{isAr ? 'تحميل' : 'Télécharger'}</span>
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             ) : filteredActivities.length === 0 ? (
               <div className="bg-white border border-[#DCE4EE] rounded-2xl shadow-xs p-8 text-center text-[13px] text-[#52657A]">
                 {isAr ? 'لا توجد أنشطة منشورة ضمن هذا التصنيف.' : 'Aucune activité trouvée.'}
@@ -1848,7 +2581,7 @@ export function MemberPortal({
                           kindLabel: isAr ? 'نشاط كشفي' : 'Activité scoute',
                         })
                       }
-                      className="bg-white border border-[#DCE4EE] rounded-2xl shadow-xs overflow-hidden flex flex-col w-full cursor-pointer group hover:shadow-sm transition-shadow"
+                      className="scout-card scout-top-accent-hover overflow-hidden flex flex-col w-full cursor-pointer group"
                     >
                       <div className="relative aspect-[16/10] bg-gradient-to-br from-[#073B70] to-[#0A4B8D] overflow-hidden shrink-0">
                         {item.imageUrl ? (
@@ -1868,12 +2601,14 @@ export function MemberPortal({
                             </span>
                           </div>
                         )}
+                        <span className="absolute top-3 start-3 px-2.5 py-1 rounded-md text-[11px] font-bold border shadow-xs bg-white/95 text-[#073B70] border-white/80">
+                          {catLabel}
+                        </span>
                       </div>
 
-                      <div className="p-3.5 flex flex-col flex-1 justify-between gap-2">
+                      <div className="p-4 flex flex-col flex-1 justify-between gap-2.5">
                         <div className="space-y-1">
-                          <p className="text-[11px] font-bold text-[#C4550B]">{catLabel}</p>
-                          <h3 className="font-[var(--font-display)] font-extrabold text-[13.5px] sm:text-[14.5px] text-[#073B70] leading-snug line-clamp-2">
+                          <h3 className="font-[var(--font-display)] font-extrabold text-[14.5px] text-[#073B70] leading-snug line-clamp-2">
                             {title}
                           </h3>
                           <p className="text-[12px] text-[#52657A] leading-relaxed line-clamp-3">
@@ -1903,6 +2638,54 @@ export function MemberPortal({
                             </span>
                           )}
                         </div>
+
+                        {item.id > 0 && (() => {
+                          const existing = enrollments.find((e) => e.activityId === item.id);
+                          if (existing) {
+                            return (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className={`mt-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-bold text-center border ${
+                                  existing.status === 'approved'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : existing.status === 'rejected'
+                                    ? 'bg-red-50 text-red-700 border-red-200'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {existing.status === 'approved'
+                                  ? isAr
+                                    ? '✓ مشاركتك مقبولة'
+                                    : '✓ Participation confirmée'
+                                  : existing.status === 'rejected'
+                                  ? isAr
+                                    ? 'تم رفض طلب المشاركة'
+                                    : 'Demande refusée'
+                                  : isAr
+                                  ? 'طلب المشاركة قيد المراجعة'
+                                  : 'Demande en attente'}
+                              </div>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              disabled={enrollingId === item.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleEnrollActivity(item.id);
+                              }}
+                              className="no-print mt-1 scout-btn scout-btn-primary min-h-[34px] w-full justify-center text-[11.5px] rounded-lg"
+                            >
+                              {enrollingId === item.id ? (
+                                <SpinnerIcon className="w-3.5 h-3.5 animate-spin shrink-0" />
+                              ) : (
+                                <CheckCircleIcon className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{isAr ? 'طلب الانخراط في النشاط' : 'Demander à participer'}</span>
+                            </button>
+                          );
+                        })()}
                       </div>
                     </article>
                   );
@@ -1989,6 +2772,65 @@ export function MemberPortal({
                 >
                   {isAr ? 'إغلاق' : 'Fermer'}
                 </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+      {/* Member Document Preview Modal */}
+      {previewMemberDoc &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[105] bg-slate-950/80 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setPreviewMemberDoc(null)}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                <p className="font-bold text-[14px] text-[#073B70] truncate">
+                  {isAr ? previewMemberDoc.titleAr : previewMemberDoc.titleFr || previewMemberDoc.titleAr}
+                </p>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={previewMemberDoc.fileDataUrl}
+                    download={previewMemberDoc.fileName}
+                    className="scout-btn scout-btn-primary min-h-[32px] px-3 text-[12px]"
+                  >
+                    <DownloadIcon className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'تحميل' : 'Télécharger'}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMemberDoc(null)}
+                    className="w-8 h-8 rounded-full border border-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
+                  >
+                    <CloseIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 bg-slate-100 p-4 overflow-auto flex items-center justify-center min-h-[340px]">
+                {previewMemberDoc.mimeType === 'application/pdf' ? (
+                  <object
+                    data={previewMemberDoc.fileDataUrl}
+                    type="application/pdf"
+                    className="w-full h-[65vh] rounded-lg bg-white"
+                  >
+                    <p className="text-sm text-slate-600 p-4 text-center">
+                      {isAr ? 'يمكنك تحميل الملف لعرضه.' : 'Téléchargez le PDF.'}
+                    </p>
+                  </object>
+                ) : (
+                  <img
+                    src={previewMemberDoc.fileDataUrl}
+                    alt={previewMemberDoc.fileName}
+                    className="max-w-full max-h-[70vh] rounded-lg shadow object-contain bg-white"
+                  />
+                )}
               </div>
             </div>
           </div>,

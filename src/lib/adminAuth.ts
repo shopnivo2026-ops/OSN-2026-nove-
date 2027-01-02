@@ -1,5 +1,9 @@
 import crypto from 'crypto';
-import { normalizeAdminUsername, stripInvisibleMarks } from '../utils/adminSetup.ts';
+import {
+  normalizeActivationCodeInput,
+  normalizeAdminUsername,
+  stripInvisibleMarks,
+} from '../utils/adminSetup.ts';
 
 export { normalizeAdminUsername, stripInvisibleMarks };
 
@@ -11,9 +15,13 @@ const SESSION_SECRET =
 
 const revokedTokens = new Set<string>();
 
+import { normalizeStaffRole, type StaffRole } from '../utils/rbac.ts';
+
 export interface AdminSessionPayload {
   sub: string;
-  role: 'admin';
+  role: StaffRole;
+  scopeBranch?: string;
+  scopeTroop?: string;
   exp: number;
   jti: string;
 }
@@ -47,10 +55,43 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
-export function createAdminSessionToken(username: string): string {
+export function normalizeActivationCode(raw: string): string {
+  return normalizeActivationCodeInput(raw);
+}
+
+export function generateActivationToken(): { rawToken: string; tokenHash: string; expiresAt: Date } {
+  const rawToken = String(crypto.randomInt(100000, 1000000));
+  const tokenHash = hashActivationToken(rawToken);
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+  return { rawToken, tokenHash, expiresAt };
+}
+
+export function hashActivationToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(normalizeActivationCode(rawToken)).digest('hex');
+}
+
+export function compareActivationTokenHash(rawToken: string, storedHash: string | null | undefined): boolean {
+  const cleaned = normalizeActivationCode(rawToken);
+  if (!cleaned || !storedHash || storedHash.length !== 64) return false;
+  try {
+    const computed = Buffer.from(hashActivationToken(cleaned), 'hex');
+    const stored = Buffer.from(storedHash, 'hex');
+    if (computed.length !== stored.length) return false;
+    return crypto.timingSafeEqual(computed, stored);
+  } catch {
+    return false;
+  }
+}
+
+export function createAdminSessionToken(
+  username: string,
+  options?: { role?: string; scopeBranch?: string; scopeTroop?: string }
+): string {
   const payload: AdminSessionPayload = {
     sub: username,
-    role: 'admin',
+    role: normalizeStaffRole(options?.role || 'general_director'),
+    scopeBranch: options?.scopeBranch?.trim() || undefined,
+    scopeTroop: options?.scopeTroop?.trim() || undefined,
     exp: Date.now() + SESSION_TTL_MS,
     jti: crypto.randomBytes(12).toString('hex'),
   };
@@ -81,16 +122,23 @@ export function verifyAdminSessionToken(token: string): AdminSessionPayload | nu
   }
 
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as AdminSessionPayload;
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as AdminSessionPayload & { role?: string };
     if (
       typeof parsed?.sub !== 'string' ||
-      parsed.role !== 'admin' ||
-      typeof parsed.exp !== 'number' ||
+      typeof parsed?.exp !== 'number' ||
       parsed.exp < Date.now()
     ) {
       return null;
     }
-    return parsed;
+    const normalizedRole = normalizeStaffRole(parsed.role || 'general_director');
+    return {
+      sub: parsed.sub,
+      role: normalizedRole,
+      scopeBranch: parsed.scopeBranch,
+      scopeTroop: parsed.scopeTroop,
+      exp: parsed.exp,
+      jti: parsed.jti,
+    };
   } catch {
     return null;
   }

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { getTranslations } from '../i18n/translations';
 import {
   adminLoginWithCredentials,
+  completeMemberAccountActivation,
   fetchAdminSetupStatus,
   memberLoginWithCredentials,
   setupInitialAdminPassword,
@@ -10,6 +11,8 @@ import {
 } from '../services/scoutService';
 import type { Language } from '../types/scout';
 import {
+  normalizeActivationCodeInput,
+  normalizeAdminUsername,
   stripInvisibleMarks,
   validateInitialPasswordSetup,
 } from '../utils/adminSetup';
@@ -24,6 +27,7 @@ import {
   FileTextIcon,
   LockIcon,
   RotateCcwIcon,
+  ShieldCheckIcon,
   SpinnerIcon,
   UserCircleIcon,
   UserIcon,
@@ -38,7 +42,7 @@ interface AdminLoginScreenProps {
 }
 
 type PortalRoleTab = 'admin' | 'member';
-type MemberMode = 'login' | 'signup' | 'reset';
+type MemberMode = 'login' | 'activate' | 'signup' | 'reset';
 
 export function AdminLoginScreen({
   lang,
@@ -69,6 +73,7 @@ export function AdminLoginScreen({
   const [memberConfirmPassword, setMemberConfirmPassword] = useState('');
   const [memberTrackingCode, setMemberTrackingCode] = useState('');
   const [memberPhone, setMemberPhone] = useState('');
+  const [memberActivationCode, setMemberActivationCode] = useState('');
   const [showMemberPassword, setShowMemberPassword] = useState(false);
   const [showMemberConfirm, setShowMemberConfirm] = useState(false);
 
@@ -299,6 +304,15 @@ export function AdminLoginScreen({
             ? 'تم تجاوز عدد المحاولات المسموح بها مؤقتاً. يرجى المحاولة لاحقاً.'
             : 'Trop de tentatives. Veuillez réessayer plus tard.'
         );
+      } else if (status === 403 && code === 'MUST_SET_PASSWORD') {
+        setMemberMode('activate');
+        setMemberPassword('');
+        setMemberConfirmPassword('');
+        setInfoMsg(
+          isAr
+            ? 'تم قبول حسابك! أدخل رمز التفعيل المكوّن من 6 أرقام الذي استلمته من الإدارة واختر كلمة المرور الخاصة بك.'
+            : 'Votre compte est approuvé ! Saisissez le code d’activation à 6 chiffres fourni par l’administration.'
+        );
       } else if (status === 403 && code === 'ACCOUNT_PENDING') {
         setInfoMsg(
           isAr
@@ -522,8 +536,103 @@ export function AdminLoginScreen({
     }
   };
 
+  const handleMemberActivate = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setSuccessMsg(null);
+
+    const trimmedUser = normalizeAdminUsername(memberUsername);
+    const cleanedCode = normalizeActivationCodeInput(memberActivationCode);
+    const cleanPass = stripInvisibleMarks(memberPassword);
+    const cleanConfirm = stripInvisibleMarks(memberConfirmPassword);
+
+    if (!trimmedUser) {
+      setErrorMsg(
+        isAr ? 'يرجى إدخال اسم المستخدم الخاص بك.' : "Veuillez saisir votre nom d'utilisateur."
+      );
+      return;
+    }
+    if (cleanedCode.length < 6) {
+      setErrorMsg(
+        isAr
+          ? 'يرجى إدخال رمز التفعيل المكوّن من 6 أرقام.'
+          : 'Veuillez saisir le code d’activation à 6 chiffres.'
+      );
+      return;
+    }
+    if (cleanPass.length < 6) {
+      setErrorMsg(
+        isAr
+          ? 'كلمة المرور يجب أن تتكون من 6 أحرف أو أرقام على الأقل.'
+          : 'Le mot de passe doit contenir au moins 6 caractères.'
+      );
+      return;
+    }
+    if (cleanPass !== cleanConfirm) {
+      setErrorMsg(
+        isAr
+          ? 'كلمتا المرور غير متطابقتين.'
+          : 'Les deux mots de passe ne correspondent pas.'
+      );
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await completeMemberAccountActivation({
+        username: trimmedUser,
+        token: cleanedCode,
+        password: cleanPass,
+        confirmPassword: cleanConfirm,
+      });
+      playLoginSuccessSound();
+      setMemberMode('login');
+      setMemberUsername(trimmedUser);
+      setMemberPassword('');
+      setMemberConfirmPassword('');
+      setMemberActivationCode('');
+      setSuccessMsg(
+        isAr
+          ? 'تم تفعيل حسابك بنجاح! يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة.'
+          : 'Votre compte est activé ! Connectez-vous avec votre nouveau mot de passe.'
+      );
+    } catch (err) {
+      playLoginErrorSound();
+      const errCode =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      if (errCode === 'ALREADY_ACTIVATED') {
+        setMemberMode('login');
+        setMemberUsername(trimmedUser);
+        setMemberPassword('');
+        setMemberConfirmPassword('');
+        setMemberActivationCode('');
+        setInfoMsg(
+          isAr
+            ? 'حسابك مفعّل مسبقاً! أدخل كلمة المرور التي اخترتها لتسجيل الدخول.'
+            : 'Votre compte est déjà activé ! Saisissez votre mot de passe pour vous connecter.'
+        );
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : isAr
+            ? 'تعذر تفعيل الحساب. تأكد من اسم المستخدم ورمز التفعيل.'
+            : 'Impossible d’activer le compte. Vérifiez vos informations.'
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const renderCardTitle = () => {
     if (roleTab === 'member') {
+      if (memberMode === 'activate') {
+        return isAr ? 'تفعيل حساب المنخرط' : 'Activer mon compte';
+      }
       if (memberMode === 'signup') {
         return isAr ? 'طلب إنشاء حساب منخرط' : 'Créer un compte adhérent';
       }
@@ -901,48 +1010,198 @@ export function AdminLoginScreen({
         {/* ===================== TAB 2: MEMBER LOGIN / SIGNUP / PASSWORD RESET ===================== */}
         {roleTab === 'member' && (
           <div className="p-6 sm:p-9 pt-5 space-y-4.5">
-            {/* Large Enlarged Member Sub-Mode Switcher */}
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#FFF6EE] border border-[#F47721]/25">
+            {/* Large Member Sub-Mode Switcher */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#FFF6EE] border border-[#F47721]/25">
               <button
                 type="button"
                 data-testid="member-mode-login"
                 onClick={() => switchMemberMode('login')}
-                className={`min-h-[40px] px-2 rounded-lg text-[12.5px] sm:text-[13px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`min-h-[40px] px-2 rounded-lg text-[12px] font-extrabold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                   memberMode === 'login'
                     ? 'bg-[#C4550B] text-white shadow-xs'
                     : 'text-[#073B70] hover:bg-white/80'
                 }`}
               >
-                <UserCircleIcon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{isAr ? 'تسجيل الدخول' : 'Connexion'}</span>
+                <UserCircleIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isAr ? 'دخول' : 'Connexion'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="member-mode-activate"
+                onClick={() => switchMemberMode('activate')}
+                className={`min-h-[40px] px-2 rounded-lg text-[12px] font-extrabold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                  memberMode === 'activate'
+                    ? 'bg-[#C4550B] text-white shadow-xs'
+                    : 'text-[#073B70] hover:bg-white/80'
+                }`}
+              >
+                <ShieldCheckIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isAr ? 'تفعيل الحساب' : 'Activer'}</span>
               </button>
               <button
                 type="button"
                 data-testid="member-mode-signup"
                 onClick={() => switchMemberMode('signup')}
-                className={`min-h-[40px] px-2 rounded-lg text-[12.5px] sm:text-[13px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`min-h-[40px] px-2 rounded-lg text-[12px] font-extrabold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                   memberMode === 'signup'
                     ? 'bg-[#C4550B] text-white shadow-xs'
                     : 'text-[#073B70] hover:bg-white/80'
                 }`}
               >
-                <UserPlusIcon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{isAr ? 'إنشاء حساب' : 'Créer compte'}</span>
+                <UserPlusIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isAr ? 'إنشاء حساب' : 'Créer'}</span>
               </button>
               <button
                 type="button"
                 data-testid="member-mode-reset"
                 onClick={() => switchMemberMode('reset')}
-                className={`min-h-[40px] px-2 rounded-lg text-[12.5px] sm:text-[13px] font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`min-h-[40px] px-2 rounded-lg text-[12px] font-extrabold flex items-center justify-center gap-1 transition-all cursor-pointer ${
                   memberMode === 'reset'
                     ? 'bg-[#C4550B] text-white shadow-xs'
                     : 'text-[#073B70] hover:bg-white/80'
                 }`}
               >
-                <RotateCcwIcon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{isAr ? 'تعيين كلمة السر' : 'Mot de passe'}</span>
+                <RotateCcwIcon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{isAr ? 'كلمة السر' : 'MDP'}</span>
               </button>
             </div>
+
+            {memberMode === 'activate' && (
+              <form onSubmit={handleMemberActivate} className="space-y-3.5" noValidate>
+                <div className="rounded-xl bg-[#EEF7F1] border border-emerald-200 px-4 py-2.5 text-[13px] text-emerald-900 font-medium leading-relaxed">
+                  {isAr
+                    ? 'أدخل اسم المستخدم ورمز التفعيل المكوّن من 6 أرقام الذي استلمته من إدارة المندوبية، ثم اختر كلمة المرور الخاصة بك.'
+                    : 'Saisissez votre identifiant et le code d’activation à 6 chiffres fourni par l’administration, puis choisissez votre mot de passe.'}
+                </div>
+
+                <div>
+                  <label htmlFor="member-act-user" className="scout-label text-[13.5px] mb-1.5">
+                    {isAr ? 'اسم المستخدم *' : "Nom d'utilisateur *"}
+                  </label>
+                  <input
+                    id="member-act-user"
+                    type="text"
+                    dir="ltr"
+                    required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={memberUsername}
+                    onChange={(e) => setMemberUsername(e.target.value)}
+                    placeholder="osn_member"
+                    className="scout-input min-h-[48px] text-[15px] rounded-xl px-4 text-left font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="member-act-code" className="scout-label text-[13.5px] mb-1.5">
+                    {isAr ? 'رمز التفعيل (6 أرقام) *' : 'Code d’activation (6 chiffres) *'}
+                  </label>
+                  <input
+                    id="member-act-code"
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    required
+                    maxLength={16}
+                    value={memberActivationCode}
+                    onChange={(e) => setMemberActivationCode(e.target.value)}
+                    placeholder="123 456"
+                    className="scout-input min-h-[52px] text-[22px] tracking-[0.25em] rounded-xl px-4 text-center font-mono font-black text-[#073B70]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="member-act-pass" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'كلمة المرور الجديدة *' : 'Nouveau mot de passe *'}
+                    </label>
+                    <div className="relative" dir="ltr">
+                      <input
+                        id="member-act-pass"
+                        type={showMemberPassword ? 'text' : 'password'}
+                        dir="ltr"
+                        autoComplete="new-password"
+                        required
+                        value={memberPassword}
+                        onChange={(e) => setMemberPassword(e.target.value)}
+                        placeholder="••••••"
+                        className="scout-input min-h-[48px] text-[15px] rounded-xl px-4 pr-11 text-left"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowMemberPassword((v) => !v)}
+                        className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[38px] min-h-[38px] flex items-center justify-center text-slate-400 hover:text-[#073B70] cursor-pointer"
+                      >
+                        {showMemberPassword ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="member-act-confirm" className="scout-label text-[13.5px] mb-1.5">
+                      {isAr ? 'تأكيد كلمة المرور *' : 'Confirmation *'}
+                    </label>
+                    <div className="relative" dir="ltr">
+                      <input
+                        id="member-act-confirm"
+                        type={showMemberConfirm ? 'text' : 'password'}
+                        dir="ltr"
+                        autoComplete="new-password"
+                        required
+                        value={memberConfirmPassword}
+                        onChange={(e) => setMemberConfirmPassword(e.target.value)}
+                        placeholder="••••••"
+                        className="scout-input min-h-[48px] text-[15px] rounded-xl px-4 pr-11 text-left"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowMemberConfirm((v) => !v)}
+                        className="absolute top-1/2 -translate-y-1/2 right-1 min-w-[38px] min-h-[38px] flex items-center justify-center text-slate-400 hover:text-[#073B70] cursor-pointer"
+                      >
+                        {showMemberConfirm ? <EyeOffIcon className="w-4 h-4" /> : <EyeIcon className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {infoMsg && (
+                  <ScoutAlert variant="info" onDismiss={() => setInfoMsg(null)}>
+                    {infoMsg}
+                  </ScoutAlert>
+                )}
+                {successMsg && (
+                  <ScoutAlert variant="success" onDismiss={() => setSuccessMsg(null)}>
+                    {successMsg}
+                  </ScoutAlert>
+                )}
+                {errorMsg && (
+                  <ScoutAlert variant="error" onDismiss={() => setErrorMsg(null)}>
+                    {errorMsg}
+                  </ScoutAlert>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="scout-btn bg-emerald-600 hover:bg-emerald-700 text-white w-full min-h-[50px] sm:min-h-[52px] text-[15.5px] font-extrabold rounded-xl mt-2"
+                >
+                  {loading ? (
+                    <SpinnerIcon className="w-4.5 h-4.5 animate-spin shrink-0" />
+                  ) : (
+                    <ShieldCheckIcon className="w-4.5 h-4.5 shrink-0" />
+                  )}
+                  <span>
+                    {loading
+                      ? isAr
+                        ? 'جاري التفعيل...'
+                        : 'Activation...'
+                      : isAr
+                      ? 'تفعيل الحساب وحفظ كلمة المرور'
+                      : 'Activer mon compte'}
+                  </span>
+                </button>
+              </form>
+            )}
 
             {memberMode === 'login' && (
               <form onSubmit={handleMemberLogin} className="space-y-4" noValidate>

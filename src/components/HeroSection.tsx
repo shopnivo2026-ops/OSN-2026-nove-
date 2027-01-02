@@ -5,7 +5,6 @@ import {
   ChevronDownIcon,
   SolidAwardIcon,
   SolidCalendarEventsIcon,
-  SolidFilmIcon,
   SolidSearchBadgeIcon,
   SolidUserPlusIcon,
   SolidUsersIcon,
@@ -21,6 +20,56 @@ import { AnimatedCounter } from './AnimatedCounter';
 
 const ANNIVERSARY_EMBLEM_SRC = '/assets/aistudio/emblem_13_hero_opt.webp';
 const OFFICIAL_LOGO_SRC = '/assets/aistudio/emblem_osn_opt.webp';
+
+interface PanoramaPhoto {
+  src: string;
+  pos?: string;
+  flex?: number;
+  isCutout?: boolean;
+  cropTopLeftBadge?: boolean;
+}
+
+// All 20 uploaded scout portraits & group photos arranged in 3 balanced panoramic rows
+const PANORAMA_ROWS: { id: string; drift: 'a' | 'b'; photos: PanoramaPhoto[] }[] = [
+  {
+    id: 'top',
+    drift: 'a',
+    photos: [
+      { src: '/assets/aistudio/Meta_AI_938935996_1495185972160669_371406584121190357_n_20261230_132447_7c1ec060.webp', pos: '50% 18%', flex: 1 },
+      { src: '/assets/aistudio/_______creation_1156406187211104_1ab035ab.jpeg', pos: '50% 14%', flex: 0.95, isCutout: true },
+      { src: '/assets/aistudio/FB_IMG_1798285683597_a64ef397.jpg', pos: '50% 20%', flex: 1.25 },
+      { src: '/assets/aistudio/Meta_AI_938590427_1510822314333021_7697824358354740057_n_20261230_132427_655321d4.webp', pos: '50% 18%', flex: 1.05 },
+      { src: '/assets/aistudio/_______creation_1750193983168030_aa920029.jpeg', pos: '50% 14%', flex: 0.95, isCutout: true },
+      { src: '/assets/aistudio/IMG_20261230_084345_a496a4d2.jpg', pos: '52% 24%', flex: 1.05, cropTopLeftBadge: true },
+      { src: '/assets/aistudio/FB_IMG_1798112234086_bf8b882b.jpg', pos: '50% 18%', flex: 1.05 },
+    ],
+  },
+  {
+    id: 'middle',
+    drift: 'b',
+    photos: [
+      { src: '/assets/aistudio/FB_IMG_1798111176393_25e82111.jpg', pos: '50% 26%', flex: 1.45 },
+      { src: '/assets/aistudio/IMG-20261230-WA0023_ea3e4b7f.jpg', pos: '50% 18%', flex: 0.95 },
+      { src: '/assets/aistudio/Meta_AI_990269717_1711310874111580_304136232270231565_n_20261230_132439_b806d7d8.webp', pos: '50% 14%', flex: 1.05 },
+      { src: '/assets/aistudio/FB_IMG_1798285702730_a3725d77.jpg', pos: '50% 20%', flex: 1.45 },
+      { src: '/assets/aistudio/Meta_AI_982297708_1739487200858517_6260672472993029008_n_20261230_132436_e282d3d9.webp', pos: '50% 18%', flex: 0.95 },
+      { src: '/assets/aistudio/Meta_AI_938213653_1514919707493706_889229279991553352_n_20261224_224717_d4dc4b80.webp', pos: '50% 18%', flex: 1.05 },
+    ],
+  },
+  {
+    id: 'bottom',
+    drift: 'a',
+    photos: [
+      { src: '/assets/aistudio/_______creation_2757986007950113_8d525ad9.jpeg', pos: '50% 14%', flex: 0.95, isCutout: true },
+      { src: '/assets/aistudio/FB_IMG_1798285674455_869b4da7.jpg', pos: '50% 20%', flex: 1.2 },
+      { src: '/assets/aistudio/Meta_AI_982383128_3493569957697641_4478367667723195642_n_20261224_224855_8fb8dd2c.webp', pos: '50% 18%', flex: 1 },
+      { src: '/assets/aistudio/FB_IMG_1798111187167_cbbd01c8.jpg', pos: '50% 16%', flex: 1.05 },
+      { src: '/assets/aistudio/IMG_20261230_084438_30033c69.jpg', pos: '52% 24%', flex: 1.05, cropTopLeftBadge: true },
+      { src: '/assets/aistudio/_______creation_1185897284337585_c3e2dfab.jpeg', pos: '50% 14%', flex: 0.95, isCutout: true },
+      { src: '/assets/aistudio/Meta_AI_938633107_1251614727530019_29403383177827209_n_20261230_132424_f51fb7ff.webp', pos: '50% 18%', flex: 1 },
+    ],
+  },
+];
 
 interface HeroSectionProps {
   lang: Language;
@@ -122,7 +171,6 @@ export function HeroSection({
     title: string;
     icon: typeof SolidUsersIcon;
   }[] = [
-    { id: 'video', sectionId: 'activities-video-section', title: t.portalVideoTitle, icon: SolidFilmIcon },
     { id: 'organization', sectionId: 'organization-members-section', title: t.portalOrgTitle, icon: SolidUsersIcon },
     { id: 'activities', sectionId: 'our-activities-section', title: t.portalActTitle, icon: SolidCalendarEventsIcon },
     { id: 'partners', sectionId: 'partners-section', title: t.portalPartnersTitle, icon: SolidAwardIcon },
@@ -145,15 +193,88 @@ export function HeroSection({
       aria-label={t.brandTitle}
       className="scout-cover-page relative flex flex-col overflow-hidden"
     >
-      {/* Rich Ambient Glass Light Orbs Behind the Full-Page Frosted Glass Surface */}
+      {/* Panoramic 3-Row Scout Photo Wall Backdrop */}
       <div
         aria-hidden="true"
-        className="scout-hero-parallax-bg absolute inset-0 overflow-hidden select-none pointer-events-none"
+        className="scout-hero-parallax-bg absolute inset-0 overflow-hidden select-none pointer-events-none bg-gradient-to-br from-[#D8E9FA] via-[#EEF5FD] to-[#E5EFFA]"
       >
-        <div className="scout-glass-orb-blue absolute -top-24 start-[4%] w-[520px] h-[520px] rounded-full" />
-        <div className="scout-glass-orb-peach absolute top-[18%] end-[2%] w-[460px] h-[460px] rounded-full" />
-        <div className="scout-glass-orb-blue absolute bottom-[4%] start-[22%] w-[440px] h-[440px] rounded-full opacity-85" />
-        <div className="scout-glass-orb-peach absolute bottom-[12%] end-[28%] w-[320px] h-[320px] rounded-full opacity-75" />
+        {/* Layered Soft Ambient Optical Light Orbs */}
+        <div className="scout-glass-orb-blue absolute -top-28 start-[2%] w-[560px] h-[560px] rounded-full opacity-75" />
+        <div className="scout-glass-orb-peach absolute top-[14%] -end-[4%] w-[480px] h-[480px] rounded-full opacity-65" />
+        <div className="scout-glass-orb-ice absolute -bottom-24 start-[32%] w-[540px] h-[540px] rounded-full opacity-70" />
+
+        {/* Mobile Compact Panoramic Grid (shows all 20 photos evenly across portrait viewports) */}
+        <div className="absolute -inset-2 grid grid-cols-4 auto-rows-fr gap-1.5 p-1.5 md:hidden opacity-60 saturate-[0.86] contrast-[1.02]">
+          {PANORAMA_ROWS.flatMap((row) => row.photos).map((photo) => (
+            <div
+              key={`mob-${photo.src}`}
+              className={`relative w-full h-full overflow-hidden rounded-xl border border-white/55 shadow-[0_6px_14px_rgba(7,59,112,0.08)] ${
+                photo.isCutout
+                  ? 'bg-gradient-to-b from-[#DCEBFB] to-[#F4F9FF]'
+                  : 'bg-[#E5EFFA]'
+              }`}
+            >
+              <img
+                src={photo.src}
+                alt=""
+                loading="eager"
+                decoding="async"
+                style={{ objectPosition: photo.pos ?? '50% 20%' }}
+                className={`w-full h-full object-cover brightness-[1.02] ${
+                  photo.isCutout ? 'mix-blend-multiply' : ''
+                } ${
+                  photo.cropTopLeftBadge ? 'origin-bottom-right scale-[1.28]' : ''
+                }`}
+              />
+            </div>
+          ))}
+        </div>
+
+        {/* Tablet & Desktop: True 3-Row Drifting Panoramic Ribbon Wall */}
+        <div className="hidden md:flex flex-col justify-between gap-2.5 absolute -inset-y-3 inset-x-0 py-2 overflow-hidden opacity-88">
+          {PANORAMA_ROWS.map((row) => (
+            <div
+              key={row.id}
+              className={`flex flex-1 min-h-0 gap-2.5 w-[114%] -ms-[7%] ${
+                row.drift === 'a' ? 'scout-pano-drift-a' : 'scout-pano-drift-b'
+              }`}
+            >
+              {row.photos.map((photo) => (
+                <div
+                  key={photo.src}
+                  style={{ flexGrow: photo.flex ?? 1, flexBasis: 0 }}
+                  className={`relative h-full min-w-0 overflow-hidden rounded-2xl border border-white/55 shadow-[0_8px_18px_rgba(7,59,112,0.08)] ${
+                    photo.isCutout
+                      ? 'bg-gradient-to-b from-[#DCEBFB] via-[#ECF4FD] to-[#F7FBFF]'
+                      : 'bg-[#E5EFFA]'
+                  }`}
+                >
+                  <img
+                    src={photo.src}
+                    alt=""
+                    loading="eager"
+                    decoding="async"
+                    style={{ objectPosition: photo.pos ?? '50% 20%' }}
+                    className={`w-full h-full object-cover saturate-[0.86] contrast-[1.03] brightness-[1.03] ${
+                      photo.isCutout ? 'mix-blend-multiply' : ''
+                    } ${
+                      photo.cropTopLeftBadge ? 'origin-bottom-right scale-[1.28]' : ''
+                    }`}
+                  />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+
+        {/* Unified Cool Glass Tint Glaze (softens lighting variance across real photos) */}
+        <div className="absolute inset-0 bg-[#D8E9FA]/22 mix-blend-multiply" />
+
+        {/* Silky Feathered Vertical Scrim & Seamless Bottom Transition into App Shell */}
+        <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(226,238,249,0.68)_0%,rgba(244,249,255,0.22)_34%,rgba(244,249,255,0.26)_68%,rgba(228,239,250,0.92)_96%,#E4EFFA_100%)]" />
+
+        {/* Wide Feathered Luminous Center Veil (crisp text contrast without a chalky oval edge) */}
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_62%_64%_at_50%_46%,rgba(255,255,255,0.88)_0%,rgba(246,251,255,0.74)_38%,rgba(232,243,253,0.34)_68%,rgba(226,238,249,0.06)_100%)]" />
       </div>
 
       {/* Full-Page Edge-to-Edge Frosted Glass Surface Covering the Entire Front Interface */}
@@ -350,7 +471,7 @@ export function HeroSection({
 
           <button
             type="button"
-            onClick={() => handleLauncherClick('activities-video-section', 'video')}
+            onClick={() => handleLauncherClick('organization-members-section', 'organization')}
             aria-label={lang === 'ar' ? 'استكشف أقسام المنصة' : 'Découvrir les sections'}
             className="scout-scroll-cue inline-flex flex-col items-center gap-0.5 text-[11.5px] font-bold text-[#073B70]/80 hover:text-[#F47721] transition-colors cursor-pointer"
           >

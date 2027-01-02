@@ -191,7 +191,13 @@ export function AdminIntakeTools({
         applyRecommendedStatus && activeTemplate.recommendedStatus
           ? activeTemplate.recommendedStatus
           : activeReg.status;
-      await updateRegistrationStatus(activeReg.trackingCode, nextStatus, messageDraft.trim());
+      await updateRegistrationStatus(
+        activeReg.trackingCode,
+        nextStatus,
+        messageDraft.trim(),
+        undefined,
+        { preserveExistingToken: true }
+      );
       onRecordUpdated(activeReg.trackingCode, nextStatus, messageDraft.trim());
       setReplyFeedback(
         isAr

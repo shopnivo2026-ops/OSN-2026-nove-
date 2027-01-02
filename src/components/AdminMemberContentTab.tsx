@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Language, MemberContentKind, MemberContentRecord } from '../types/scout';
 import {
@@ -9,6 +9,7 @@ import {
   updateAdminMemberContent,
 } from '../services/scoutService';
 import { buildCsvDocument, buildExcelTableDocument, triggerFileDownload } from '../utils/adminExports';
+import { classifyAudioSource, MAX_AUDIO_FILE_BYTES } from '../utils/audioSource';
 import { ScoutAlert } from './ScoutAlert';
 import {
   BookOpenIcon,
@@ -24,6 +25,8 @@ import {
   SearchIcon,
   SpinnerIcon,
   TrashIcon,
+  UploadIcon,
+  Volume2Icon,
 } from './ScoutIcons';
 import type { ScoutToastVariant } from './ScoutToast';
 
@@ -79,6 +82,8 @@ export function AdminMemberContentTab({ lang, onNotify }: AdminMemberContentTabP
     audioUrl: '',
     isPublished: true,
   });
+  const audioFileRef = useRef<HTMLInputElement | null>(null);
+  const [audioFileName, setAudioFileName] = useState<string>('');
 
   const loadContent = useCallback(async () => {
     setLoading(true);
@@ -150,7 +155,39 @@ export function AdminMemberContentTab({ lang, onNotify }: AdminMemberContentTabP
       audioUrl: item.audioUrl || '',
       isPublished: item.isPublished,
     });
+    setAudioFileName(item.audioUrl?.startsWith('data:') ? (isAr ? 'ملف صوتي مرفوع' : 'Audio téléversé') : '');
     setModalOpen(true);
+  };
+
+  const handleAudioFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('audio/')) {
+      setError(
+        isAr
+          ? 'يرجى اختيار ملف صوتي صالح (MP3 / OGG / WAV / M4A).'
+          : 'Veuillez sélectionner un fichier audio valide (MP3/OGG/WAV/M4A).'
+      );
+      return;
+    }
+    if (file.size > MAX_AUDIO_FILE_BYTES) {
+      setError(
+        isAr
+          ? 'حجم الملف الصوتي كبير جداً. الحد الأقصى 2 ميغابايت (أو استخدم رابط YouTube / Google Drive).'
+          : 'Fichier trop volumineux (max 2 Mo). Utilisez un lien YouTube ou Google Drive.'
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setForm((f) => ({ ...f, audioUrl: reader.result as string }));
+        setAudioFileName(file.name);
+        setError(null);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -544,18 +581,95 @@ export function AdminMemberContentTab({ lang, onNotify }: AdminMemberContentTabP
                   />
                 </div>
                 {activeKind === 'anthem' && (
-                  <div>
-                    <label className="scout-label">
-                      {isAr ? 'رابط صوتي أو فيديو (اختياري https://)' : 'Lien audio/vidéo (optionnel)'}
-                    </label>
-                    <input
-                      type="url"
-                      dir="ltr"
-                      value={form.audioUrl}
-                      onChange={(e) => setForm((f) => ({ ...f, audioUrl: e.target.value }))}
-                      placeholder="https://..."
-                      className="scout-input text-left"
-                    />
+                  <div className="space-y-2.5 p-3.5 rounded-xl bg-[#F6F9FD] border border-[#DCE4EE]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="scout-label mb-0 flex items-center gap-1.5">
+                        <Volume2Icon className="w-4 h-4 text-[#F47721]" />
+                        <span>
+                          {isAr
+                            ? 'الملف أو الرابط الصوتي للنشيد'
+                            : 'Fichier ou lien audio'}
+                        </span>
+                      </label>
+                      <div>
+                        <input
+                          ref={audioFileRef}
+                          type="file"
+                          accept="audio/mpeg,audio/mp3,audio/ogg,audio/wav,audio/mp4,audio/x-m4a,audio/aac,audio/webm"
+                          onChange={handleAudioFileUpload}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => audioFileRef.current?.click()}
+                          className="scout-btn scout-btn-outline min-h-[32px] px-3 text-[11.5px]"
+                        >
+                          <UploadIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isAr ? 'رفع ملف صوتي (MP3 ≤ 2MB)' : 'Téléverser MP3 (≤ 2 Mo)'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {form.audioUrl.startsWith('data:') ? (
+                      <div className="space-y-2 bg-white border border-emerald-200 rounded-lg p-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[12px]">
+                          <span className="font-bold text-emerald-700 truncate">
+                            {audioFileName || (isAr ? 'تم إرفاق ملف صوتي' : 'Fichier audio joint')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setForm((f) => ({ ...f, audioUrl: '' }));
+                              setAudioFileName('');
+                            }}
+                            className="text-red-600 hover:underline font-bold cursor-pointer shrink-0"
+                          >
+                            {isAr ? 'إزالة' : 'Retirer'}
+                          </button>
+                        </div>
+                        <audio controls src={form.audioUrl} className="w-full h-9" preload="metadata" />
+                      </div>
+                    ) : (
+                      <>
+                        <input
+                          type="url"
+                          dir="ltr"
+                          value={form.audioUrl}
+                          onChange={(e) => setForm((f) => ({ ...f, audioUrl: e.target.value }))}
+                          placeholder="https://... (MP3 / YouTube / Google Drive / Dropbox)"
+                          className="scout-input text-left"
+                        />
+                        {form.audioUrl.trim() && (() => {
+                          const src = classifyAudioSource(form.audioUrl);
+                          if (src.kind === 'youtube') {
+                            return (
+                              <p className="text-[11px] font-bold text-emerald-700">
+                                {isAr ? '✓ سيتم تشغيل فيديو/صوت يوتيوب مباشرة داخل بوابة المنخرطين.' : '✓ Lecteur YouTube intégré automatiquement.'}
+                              </p>
+                            );
+                          }
+                          if (src.kind === 'gdrive') {
+                            return (
+                              <p className="text-[11px] font-bold text-emerald-700">
+                                {isAr ? '✓ سيتم تشغيل ملف Google Drive مباشرة داخل المشغّل.' : '✓ Lecteur Google Drive intégré automatiquement.'}
+                              </p>
+                            );
+                          }
+                          if (src.kind === 'audio') {
+                            return (
+                              <audio controls src={src.src} className="w-full h-9" preload="metadata" />
+                            );
+                          }
+                          return null;
+                        })()}
+                      </>
+                    )}
+
+                    <p className="text-[11px] text-[#52657A]">
+                      {isAr
+                        ? 'يدعم: رفع ملف MP3/M4A/OGG حتى 2 ميغابايت، أو روابط MP3 المباشرة، أو YouTube، أو Google Drive (تأكد أن مشاركة الملف عامة).'
+                        : 'Supporte : MP3/M4A/OGG (≤ 2 Mo), liens MP3 directs, YouTube ou Google Drive (partage public).'}
+                    </p>
                   </div>
                 )}
                 <label className="inline-flex items-center gap-2 text-[13px] font-bold text-[#073B70] cursor-pointer">
